@@ -14,6 +14,137 @@ Kindling is a small web app where a family adds that knowledge in whatever form 
 
 All AI in Kindling runs on **Muse Ember (`muse-ember-1.0`) through the Meta Model API**. No other model is used anywhere. The archive stays on your own computer (SQLite + local files).
 
+## Quick start
+
+Already have Python 3.10+ and git? Five commands:
+
+```bash
+git clone https://github.com/zumayaaustin-creator/kindling.git
+cd kindling
+cp .env.example .env          # Windows: copy .env.example .env
+# open .env and put your key after MODEL_API_KEY=
+python3 -m kindling           # Windows and Android: python -m kindling
+```
+
+Then open http://127.0.0.1:8000 in your browser. New to this? Follow the full steps below.
+
+## Install
+
+### 1. What you need
+
+| | Why |
+|---|---|
+| **Python 3.10 or newer** | Runs the app. Kindling uses only Python's standard library, so there is nothing else to install with pip. |
+| **git** (optional) | Downloads the code. You can download a ZIP instead. |
+| **A web browser** | Chrome, Edge, Firefox or Safari. This is where you use the app. |
+| **A Meta Model API key** | Lets the app call Muse Ember. Create one at [dev.meta.ai](https://dev.meta.ai). |
+
+### 2. Install Python and git
+
+Check first. Open a terminal (Windows: **Command Prompt** or **PowerShell**; Mac: **Terminal**) and run:
+
+```bash
+python3 --version    # Windows: python --version
+git --version
+```
+
+If both print a version (Python must be 3.10 or higher), skip to step 3. Otherwise install what's missing:
+
+**Windows**
+1. Download Python from [python.org/downloads](https://www.python.org/downloads/) and run the installer.
+2. On the first screen, tick **Add python.exe to PATH**, then click **Install Now**.
+3. Download git from [git-scm.com/download/win](https://git-scm.com/download/win) and install it with the default options.
+4. Close and reopen your terminal so it picks up the new programs.
+
+On Windows the command is `python` (or `py`), not `python3`.
+
+**macOS**
+1. Install Python from [python.org/downloads](https://www.python.org/downloads/), or with Homebrew: `brew install python`.
+2. git: run `xcode-select --install` and accept the prompt, or `brew install git`.
+
+**Linux, or Windows with WSL (Ubuntu/Debian)**
+```bash
+sudo apt update
+sudo apt install python3 git
+```
+Fedora: `sudo dnf install python3 git`.
+
+**Android (Termux)**
+1. Install **Termux** from [F-Droid](https://f-droid.org/packages/com.termux/). The Google Play version is out of date and won't install packages.
+2. Open Termux and run:
+   ```bash
+   pkg update
+   pkg install python git
+   ```
+3. In Termux the command is `python`, not `python3`.
+
+### 3. Download Kindling
+
+With git:
+```bash
+git clone https://github.com/zumayaaustin-creator/kindling.git
+cd kindling
+```
+
+Without git: on the [GitHub page](https://github.com/zumayaaustin-creator/kindling), click the green **Code** button, then **Download ZIP**. Unzip it and open a terminal inside the unzipped folder (it may be called `kindling-main`).
+
+Every command from here on is run **inside that folder**.
+
+### 4. Add your API key
+
+Kindling reads your key from a file named `.env` in the folder. Make it from the example file:
+
+| System | Command to create it | Command to edit it |
+|---|---|---|
+| macOS / Linux / WSL | `cp .env.example .env` | `nano .env` |
+| Windows (Command Prompt or PowerShell) | `copy .env.example .env` | `notepad .env` |
+| Android (Termux) | `cp .env.example .env` | `nano .env` |
+
+In the file, change the line `MODEL_API_KEY=` so your key follows the equals sign, with no spaces or quotes:
+
+```
+MODEL_API_KEY=paste-your-key-here
+```
+
+Save and close (in nano: **Ctrl+O**, **Enter**, then **Ctrl+X**). The `.env` file is listed in `.gitignore`, so your key never gets uploaded with the code.
+
+You can also skip the file and set the key in your terminal instead: `export MODEL_API_KEY=...` (Mac/Linux/Termux) or `$env:MODEL_API_KEY="..."` (PowerShell).
+
+## Run it
+
+From inside the kindling folder:
+
+```bash
+python3 -m kindling     # macOS, Linux, WSL
+python -m kindling      # Windows and Android (Termux)
+```
+
+You should see:
+
+```
+Kindling is running at http://127.0.0.1:8000
+```
+
+Open **http://127.0.0.1:8000** in your browser. On Android, open it in Chrome while Termux keeps running. To stop the app, press **Ctrl+C** in the terminal.
+
+Your archive is saved in the `data/` folder inside kindling. Back up that folder to keep your family's memories.
+
+Optional settings (budget, reasoning effort, port) are listed in `.env.example`.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `python3: command not found` or `python: command not found` | Try the other name (`python` vs `python3`, or `py` on Windows). If neither works, Python isn't installed or isn't on PATH: reinstall it and, on Windows, tick **Add python.exe to PATH**. |
+| `No module named kindling` | You're not inside the kindling folder. `cd` into it (the one that contains `README.md`) and run the command again. |
+| A Python version older than 3.10 | Install a newer Python from python.org. |
+| `Address already in use` | Something else is using port 8000. Add `KINDLING_PORT=8001` to `.env`, restart, and open http://127.0.0.1:8001 |
+| A red banner says no API key is set | `.env` is missing, misnamed or in another folder. On Windows, Notepad may have saved it as `.env.txt`: run `ren .env.txt .env`. Restart the app after fixing it. |
+| `HTTP 401` or `HTTP 403` when saving or asking | The key is wrong or has no credits. Copy it again from dev.meta.ai with no spaces, save `.env`, restart. |
+| `Budget ... reached` | The app has spent its limit (`EMBER_BUDGET_USD`, $8 by default). See **Budget** below. |
+| The record or Speak button does nothing | The browser only allows the microphone on `http://127.0.0.1` or `http://localhost`. Use one of those addresses, and allow microphone access when the browser asks. |
+| A video is replaced by still frames | Only MP4 files under 20 MB go to Ember whole. Others (like iPhone `.mov`) are sent as four frames plus their sound. This is expected. |
+
 ## Why Ember
 
 This is exactly the work Ember is priced for: the same bounded job (read a memory, extract structure, transcribe handwriting) repeated over every card, letter and story a family owns, plus short tool-calling loops for questions. At $0.10 per 1M input tokens and $0.50 per 1M output, a family can digitize a whole recipe box for pennies. Reasoning effort is set to `low` on purpose, because Ember defaults to `max` and reasoning tokens bill as output.
@@ -23,8 +154,9 @@ This is exactly the work Ember is priced for: the same bounded job (read a memor
 ```
 Browser (static/)            Kindling server (kindling/)               Meta Model API
  Add memory ──POST /api/entries──> agents.structure_entry ──chat/completions──> muse-ember-1.0
-  text + photos (resized             json_schema structured output,          (vision + JSON)
-  to 1600px in the browser)          images as base64 data URLs
+  text, photos, voice,               json_schema structured output,     (vision, audio,
+  video (photos resized,             media as image_url / input_audio /  video + JSON)
+  audio converted to WAV)            video_url parts
                                     archive.add_entry → SQLite + FTS5 index
 
  Ask ─────────POST /api/ask─────> agents.ask
@@ -37,31 +169,14 @@ Browser (static/)            Kindling server (kindling/)               Meta Mode
 | File | What it does |
 |---|---|
 | `kindling/ember.py` | The only place that talks to the model. Budget guard, cost math, trace logging (images stored as a hash, not bytes). |
-| `kindling/agents.py` | The two Ember jobs: structuring an entry and the cited question-answering agent with its tools. |
+| `kindling/agents.py` | The Ember jobs: structuring an entry, transcribing a spoken question, and the cited question-answering agent with its tools. |
 | `kindling/archive.py` | SQLite schema, people linking, full-text search with BM25 ranking and snippets. |
 | `kindling/server.py` | Standard-library HTTP server and JSON API. |
 | `static/` | Single-page app, plain HTML/CSS/JS, no build step. Records from the microphone and converts audio to 16 kHz mono WAV in the browser. |
 | `scripts/export_trace.py` | Writes `TOKEN_TRACE.md` from the trace for the submission. |
 | `tests/` | End-to-end tests against a local mock of the Chat Completions API. |
 
-No third-party Python packages. Python 3.10+ and a browser are all you need.
-
-## Run it
-
-1. Get a Meta Model API key at [dev.meta.ai](https://dev.meta.ai).
-2. In this folder, copy the example settings file and put your key in it:
-   ```bash
-   cp .env.example .env
-   # then edit .env so it reads: MODEL_API_KEY=your-key
-   ```
-   `.env` is in `.gitignore`, so the key never goes into the repo.
-3. Start the app:
-   ```bash
-   python3 -m kindling
-   ```
-4. Open http://127.0.0.1:8000
-
-Optional settings live in `.env.example` (budget, reasoning effort, port).
+No third-party Python packages: Python 3.10+ and a browser are all you need (see **Install** above).
 
 ## Budget
 
@@ -72,7 +187,7 @@ The hackathon's $10 covers *all* Meta Model API use, so the app stops itself at 
 The app writes every Ember call to `data/trace.jsonl`. To produce a readable report:
 
 ```bash
-python3 scripts/export_trace.py          # summary + one row per call
+python3 scripts/export_trace.py          # summary + one row per call (Windows/Termux: python)
 python3 scripts/export_trace.py --full   # also every prompt and reply
 ```
 
@@ -84,7 +199,7 @@ This writes `TOKEN_TRACE.md`. The raw JSONL can also be downloaded from the Toke
 python3 -m unittest -v
 ```
 
-The tests start a mock of the Chat Completions API locally, so they spend nothing. They cover adding text and photo entries, structured output, people linking, search, the tool-calling ask loop and its citations, cost math (including Meta's over-200K-token tier), the budget guard, input validation and path safety.
+The tests start a mock of the Chat Completions API locally, so they spend nothing. They cover adding text, photo, voice and video entries, spoken questions, structured output, people linking, search, the tool-calling ask loop and its citations, cost math (including Meta's over-200K-token tier), the budget guard, input validation and path safety.
 
 ## Notes and limits
 
