@@ -26,6 +26,10 @@ PNG = "data:image/png;base64," + base64.b64encode(bytes.fromhex(
     "1f15c4890000000d49444154789c6360000002000154a24f5f0000000049454e44ae426082")).decode()
 
 
+WAV = "data:audio/wav;base64," + base64.b64encode(b"RIFF....WAVEfmt fake").decode()
+MP4 = "data:video/mp4;base64," + base64.b64encode(b"\x00\x00\x00\x18ftypmp42 fake").decode()
+
+
 class AppTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -83,6 +87,37 @@ class AppTest(unittest.TestCase):
         last = ember.read_trace()[-1]
         self.assertNotIn("base64", json.dumps(last["messages"]))
 
+    def test_03b_add_voice_and_video_entry(self):
+        status, e = self.call("POST", "/api/entries", {"told_by": "Uncle Ray", "text": "",
+                                                       "audio": [WAV], "video": [MP4]})
+        self.assertEqual(status, 201, e)
+        self.assertIn("Recording 1:", e["transcription"])
+        self.assertIn("Video 1:", e["transcription"])
+        self.assertEqual(sorted(n.rsplit(".", 1)[1] for n in e["images"]), ["mp4", "wav"])
+        for n in e["images"]:
+            self.assertTrue((Path(TMP) / "uploads" / n).exists())
+        sent = mock_ember.REQUESTS[-1]["body"]["messages"][-1]["content"]
+        audio = next(p for p in sent if p["type"] == "input_audio")
+        self.assertEqual(audio["input_audio"]["format"], "wav")
+        self.assertFalse(audio["input_audio"]["data"].startswith("data:"))
+        video = next(p for p in sent if p["type"] == "video_url")
+        self.assertTrue(video["video_url"]["url"].startswith("data:video/mp4;base64,"))
+        logged = json.dumps(ember.read_trace()[-1]["messages"])
+        self.assertIn("[audio wav sha256:", logged)
+        self.assertIn("[video sha256:", logged)
+        with urllib.request.urlopen(self.base + "/uploads/" + e["images"][0]) as r:
+            self.assertEqual(r.status, 200)
+        # Clean up so later counts stay simple.
+        self.call("DELETE", f"/api/entries/{e['id']}")
+
+    def test_03c_transcribe_spoken_question(self):
+        status, r = self.call("POST", "/api/transcribe", {"audio": WAV})
+        self.assertEqual(status, 200, r)
+        self.assertEqual(r["text"], "How did Grandma Lupe make tamales?")
+        body = mock_ember.REQUESTS[-1]["body"]
+        self.assertEqual(body["reasoning_effort"], "minimal")
+        self.assertEqual(self.call("POST", "/api/transcribe", {"audio": MP4})[0], 400)
+
     def test_04_search_and_filters(self):
         _, hits = self.call("GET", "/api/entries?q=husks")
         self.assertEqual(len(hits), 1)
@@ -136,6 +171,8 @@ class AppTest(unittest.TestCase):
     def test_09_validation(self):
         self.assertEqual(self.call("POST", "/api/entries", {"text": ""})[0], 400)
         self.assertEqual(self.call("POST", "/api/entries", {"images": ["data:text/html;base64,AAAA"]})[0], 400)
+        self.assertEqual(self.call("POST", "/api/entries", {"audio": [MP4]})[0], 400)
+        self.assertEqual(self.call("POST", "/api/entries", {"video": ["data:video/quicktime;base64,AAAA"]})[0], 400)
         self.assertEqual(self.call("POST", "/api/ask", {"question": " "})[0], 400)
         self.assertEqual(self.call("GET", "/api/entries/9999")[0], 404)
 

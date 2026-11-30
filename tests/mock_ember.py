@@ -30,7 +30,10 @@ class Mock(BaseHTTPRequestHandler):
         msgs = body["messages"]
         if body.get("response_format"):
             user = _text_of(msgs[-1])
-            has_image = any(p.get("type") == "image_url" for p in msgs[-1]["content"])
+            parts = msgs[-1]["content"]
+            has_image = any(p.get("type") == "image_url" for p in parts)
+            has_audio = any(p.get("type") == "input_audio" for p in parts)
+            has_video = any(p.get("type") == "video_url" for p in parts)
             words = re.search(r'"""\n(.*)\n"""', user, re.S)
             text = words.group(1) if words else ""
             data = {
@@ -41,10 +44,16 @@ class Mock(BaseHTTPRequestHandler):
                 "people": [{"name": "Grandma Lupe", "relation": "grandmother"}] if "Lupe" in text else [],
                 "places": [],
                 "tags": ["christmas", "tamales"] if "tamale" in text.lower() else ["story"],
-                "transcription": "2 cups masa harina" if has_image else "",
+                "transcription": " ".join(t for t, on in [
+                    ("2 cups masa harina", has_image),
+                    ("Recording 1: We always sang on the porch.", has_audio),
+                    ("Video 1: Fold it like this.", has_video)] if on),
                 "follow_up_questions": ["Who taught her?", "How many did she make?", "What filling was best?"],
             }
             reply = {"role": "assistant", "content": json.dumps(data)}
+        elif any(isinstance(m.get("content"), list) and any(p.get("type") == "input_audio" for p in m["content"])
+                 for m in msgs):
+            reply = {"role": "assistant", "content": "How did Grandma Lupe make tamales?"}
         elif body.get("tools") and not any(m["role"] == "tool" for m in msgs):
             ids = re.findall(r'"id": (\d+)', _text_of(msgs[-1]))
             call = ({"name": "read_entry", "arguments": json.dumps({"id": int(ids[0])})} if ids

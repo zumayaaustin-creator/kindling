@@ -67,7 +67,21 @@ async function refreshStatus() {
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // ------------------------------------------------------------ add
-let pending = []; // data URLs
+// Ember takes JPEG/PNG/WebP images, MP4 video and WAV/MP3 audio. Anything else
+// is converted here in the browser before it is sent.
+let pending = [];       // image data URLs
+let pendingAudio = [];  // {url, label}
+let pendingVideo = [];  // {url, label}
+const MAX_IMAGES = 6, MAX_AUDIO = 3, MAX_VIDEO = 2;
+const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
+const MAX_RECORD_S = 8 * 60;
+
+const readAsDataURL = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(r.result);
+  r.onerror = () => reject(new Error("Couldn't read the file."));
+  r.readAsDataURL(blob);
+});
 
 function resizeImage(file, maxSide = 1600) {
   return new Promise((resolve, reject) => {
@@ -86,45 +100,193 @@ function resizeImage(file, maxSide = 1600) {
   });
 }
 
+// Decode any audio the browser can play and re-encode it as 16 kHz mono WAV.
+async function toWav(arrayBuffer) {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx();
+  let decoded;
+  try { decoded = await ctx.decodeAudioData(arrayBuffer); } finally { ctx.close(); }
+  const rate = 16000;
+  const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(decoded.duration * rate)), rate);
+  const src = off.createBufferSource();
+  src.buffer = decoded;
+  src.connect(off.destination);
+  src.start();
+  const pcm = (await off.startRendering()).getChannelData(0);
+  const buf = new ArrayBuffer(44 + pcm.length * 2);
+  const v = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) {
+    const x = Math.max(-1, Math.min(1, pcm[i]));
+    v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+  }
+  return { blob: new Blob([buf], { type: "audio/wav" }), seconds: decoded.duration };
+}
+
+const fmtTime = (s) => Math.floor(s / 60) + ":" + String(Math.round(s % 60)).padStart(2, "0");
+
+async function addAudioFile(file) {
+  if (pendingAudio.length >= MAX_AUDIO) { banner(`Up to ${MAX_AUDIO} recordings per memory.`); return; }
+  if ((file.type === "audio/mpeg" || file.type === "audio/wav") && file.size < 15 * 1024 * 1024) {
+    pendingAudio.push({ url: await readAsDataURL(file), label: file.name });
+    return;
+  }
+  const { blob, seconds } = await toWav(await file.arrayBuffer());
+  pendingAudio.push({ url: await readAsDataURL(blob), label: `${file.name} (${fmtTime(seconds)})` });
+}
+
+// Pull a handful of still frames from a video the browser can play.
+function videoFrames(file, count) {
+  return new Promise((resolve, reject) => {
+    const vid = document.createElement("video");
+    vid.muted = true; vid.preload = "auto"; vid.src = URL.createObjectURL(file);
+    const frames = [];
+    vid.onerror = () => reject(new Error("This browser can't open " + file.name));
+    vid.onloadedmetadata = async () => {
+      const c = document.createElement("canvas");
+      const scale = Math.min(1, 1280 / Math.max(vid.videoWidth, vid.videoHeight));
+      c.width = Math.round(vid.videoWidth * scale); c.height = Math.round(vid.videoHeight * scale);
+      for (let i = 0; i < count; i++) {
+        vid.currentTime = (vid.duration * (i + 0.5)) / count;
+        await new Promise((r) => (vid.onseeked = r));
+        c.getContext("2d").drawImage(vid, 0, 0, c.width, c.height);
+        frames.push(c.toDataURL("image/jpeg", 0.8));
+      }
+      URL.revokeObjectURL(vid.src);
+      resolve(frames);
+    };
+  });
+}
+
+async function addVideoFile(file) {
+  if (file.type === "video/mp4" && file.size <= MAX_VIDEO_BYTES) {
+    if (pendingVideo.length >= MAX_VIDEO) { banner(`Up to ${MAX_VIDEO} videos per memory.`); return; }
+    pendingVideo.push({ url: await readAsDataURL(file), label: file.name });
+    return;
+  }
+  // Other formats (e.g. iPhone .mov) or long videos: send still frames plus the soundtrack.
+  const room = MAX_IMAGES - pending.length;
+  if (room > 0) pending.push(...(await videoFrames(file, Math.min(4, room))));
+  try {
+    if (pendingAudio.length < MAX_AUDIO) {
+      const { blob, seconds } = await toWav(await file.arrayBuffer());
+      pendingAudio.push({ url: await readAsDataURL(blob), label: `Sound from ${file.name} (${fmtTime(seconds)})` });
+    }
+  } catch { /* no readable soundtrack */ }
+  banner(`${file.name} is ${file.type === "video/mp4" ? "over 20 MB" : "not an MP4"}, so Ember gets still frames and its sound instead of the video.`);
+}
+
 async function addFiles(files) {
   for (const f of files) {
-    if (!f.type.startsWith("image/")) continue;
-    if (pending.length >= 6) { banner("Up to 6 photos per memory."); break; }
-    pending.push(await resizeImage(f));
+    try {
+      if (f.type.startsWith("image/")) {
+        if (pending.length >= MAX_IMAGES) { banner(`Up to ${MAX_IMAGES} photos per memory.`); continue; }
+        pending.push(await resizeImage(f));
+      } else if (f.type.startsWith("audio/")) {
+        await addAudioFile(f);
+      } else if (f.type.startsWith("video/")) {
+        await addVideoFile(f);
+      }
+    } catch (e) { banner(e.message || "Couldn't add " + f.name, true); }
+    renderThumbs();
   }
-  renderThumbs();
 }
 
 function renderThumbs() {
-  const box = $("#thumbs");
-  box.replaceChildren(...pending.map((url, i) =>
+  $("#thumbs").replaceChildren(...pending.map((url, i) =>
     h("figure", {}, h("img", { src: url, alt: "Photo " + (i + 1) }),
       h("button", { type: "button", "aria-label": "Remove photo", onclick: () => { pending.splice(i, 1); renderThumbs(); } }, "×"))));
+  const item = (list, i, el) => h("div", { class: "media-item" }, el, h("span", { class: "label" }, list[i].label),
+    h("button", { type: "button", class: "ghost", onclick: () => { list.splice(i, 1); renderThumbs(); } }, "Remove"));
+  $("#media-list").replaceChildren(
+    ...pendingAudio.map((a, i) => item(pendingAudio, i, h("audio", { controls: true, src: a.url }))),
+    ...pendingVideo.map((v, i) => item(pendingVideo, i, h("video", { controls: true, src: v.url, muted: true }))));
 }
 
+// Record from the microphone. Works on localhost and https only.
+function makeRecorder(onDone, timeEl) {
+  let rec = null, chunks = [], timer = null, started = 0;
+  return {
+    get active() { return !!rec; },
+    async start() {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser can't record audio.");
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      chunks = [];
+      rec = new MediaRecorder(stream);
+      rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        clearInterval(timer);
+        if (timeEl) timeEl.textContent = "";
+        rec = null;
+        try {
+          const { blob, seconds } = await toWav(await new Blob(chunks).arrayBuffer());
+          onDone(await readAsDataURL(blob), seconds);
+        } catch (e) { banner("Couldn't use that recording: " + e.message, true); }
+      };
+      rec.start();
+      started = Date.now();
+      timer = setInterval(() => {
+        const s = (Date.now() - started) / 1000;
+        if (timeEl) timeEl.textContent = "● " + fmtTime(s);
+        if (s >= MAX_RECORD_S) rec && rec.stop();
+      }, 250);
+    },
+    stop() { rec && rec.stop(); },
+  };
+}
+
+const memoryRecorder = makeRecorder((url, seconds) => {
+  pendingAudio.push({ url, label: `Voice memory (${fmtTime(seconds)})` });
+  renderThumbs();
+}, $("#rec-time"));
+
+$("#rec").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  if (memoryRecorder.active) { memoryRecorder.stop(); btn.textContent = "Record a voice memory"; btn.classList.remove("recording"); return; }
+  if (pendingAudio.length >= MAX_AUDIO) { banner(`Up to ${MAX_AUDIO} recordings per memory.`); return; }
+  try {
+    await memoryRecorder.start();
+    btn.textContent = "Stop recording"; btn.classList.add("recording"); banner("");
+  } catch (err) { banner(err.message || "Microphone not available.", true); }
+});
+
 $("#pick").addEventListener("click", () => $("#files").click());
-$("#files").addEventListener("change", (e) => { addFiles(e.target.files); e.target.value = ""; });
+$("#files").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
 const drop = $("#drop");
 drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
 drop.addEventListener("dragleave", () => drop.classList.remove("over"));
-drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); });
+drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles([...e.dataTransfer.files]); });
 
 $("#add-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.target;
   const text = form.text.value;
-  if (!text.trim() && !pending.length) { banner("Add some words or a photo first."); return; }
+  if (memoryRecorder.active) { banner("Stop the recording first."); return; }
+  if (!text.trim() && !pending.length && !pendingAudio.length && !pendingVideo.length) {
+    banner("Add some words, a photo, a recording or a video first."); return;
+  }
   const btn = $("#save");
   btn.disabled = true;
-  $("#add-status").replaceChildren(h("span", { class: "spinner" }), " Ember is reading and filing it…");
+  $("#add-status").replaceChildren(h("span", { class: "spinner" }), " Ember is reading, listening and filing it…");
   banner("");
   try {
-    const entry = await api("/api/entries", { method: "POST", body: { text, images: pending, told_by: form.told_by.value } });
+    const entry = await api("/api/entries", { method: "POST", body: {
+      text, told_by: form.told_by.value, images: pending,
+      audio: pendingAudio.map((a) => a.url), video: pendingVideo.map((v) => v.url) } });
+    const hadSound = pendingAudio.length || pendingVideo.length;
     form.text.value = "";
-    pending = [];
+    pending = []; pendingAudio = []; pendingVideo = [];
     renderThumbs();
     $("#add-status").textContent = "Saved.";
-    $("#add-result").replaceChildren(h("div", { class: "result" }, h("h3", {}, "Filed in the archive"), entryDetail(entry)));
+    $("#add-result").replaceChildren(h("div", { class: "result" }, h("h3", {}, "Filed in the archive"),
+      hadSound && !entry.transcription.trim() && h("p", { class: "note" },
+        "Ember didn't return the words from the recording. The recording is saved; you can add the words as text in a new memory."),
+      entryDetail(entry)));
   } catch (err) {
     $("#add-status").textContent = "";
     banner(err.message, true);
@@ -197,13 +359,20 @@ function entryDetail(e, inDialog = false) {
     e.people.length && h("div", { class: "chips" }, e.people.map((p) =>
       h("span", { class: "chip person", title: p.role, onclick: () => { $("#entry-dialog").close(); filterPerson(p); } },
         p.name + (p.relation ? " · " + p.relation : "")))),
-    e.images.length && h("div", { class: "imgs" }, e.images.map((n) => h("img", { src: "/uploads/" + n, alt: "Attached photo" }))),
+    e.images.length && h("div", { class: "imgs" }, e.images.map(mediaEl)),
     e.original_text && h("div", {}, h("h4", {}, "In their words"), h("div", { class: "body" }, e.original_text)),
-    e.transcription && h("div", {}, h("h4", {}, "Transcribed from the photo"), h("div", { class: "body" }, e.transcription)),
+    e.transcription && h("div", {}, h("h4", {}, "Transcribed by Ember"), h("div", { class: "body" }, e.transcription)),
     e.follow_up_questions && e.follow_up_questions.length && h("div", { class: "followups" },
       h("b", {}, "Ask " + (e.told_by || "them") + " next"),
       h("ul", {}, e.follow_up_questions.map((q) => h("li", {}, q)))),
     e.tags.length && h("div", { class: "chips" }, e.tags.map((t) => h("span", { class: "chip" }, "#" + t))));
+}
+
+function mediaEl(name) {
+  const src = "/uploads/" + name;
+  if (/\.(wav|mp3)$/.test(name)) return h("audio", { controls: true, src, preload: "none" });
+  if (/\.mp4$/.test(name)) return h("video", { controls: true, src, preload: "metadata" });
+  return h("img", { src, alt: "Attached photo" });
 }
 
 // ------------------------------------------------------------ people
@@ -238,6 +407,32 @@ $("#ask-form").addEventListener("submit", async (e) => {
   } catch (err) {
     block.replaceChildren(h("div", { class: "q" }, question), h("div", { class: "a dim" }, err.message));
   } finally { refreshStatus(); }
+});
+
+const askRecorder = makeRecorder(async (url) => {
+  const input = $("#ask-form").question;
+  const mic = $("#ask-mic");
+  mic.disabled = true;
+  input.value = "";
+  input.placeholder = "Ember is listening to your question…";
+  try {
+    const { text } = await api("/api/transcribe", { method: "POST", body: { audio: url } });
+    input.value = text;
+    input.focus();
+    if (!text) banner("Ember didn't catch a question. Try again or type it.");
+  } catch (err) { banner(err.message, true); }
+  finally {
+    mic.disabled = false;
+    input.placeholder = "How did Grandma make her tamales?";
+    refreshStatus();
+  }
+}, null);
+
+$("#ask-mic").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  if (askRecorder.active) { askRecorder.stop(); btn.textContent = "Speak"; btn.classList.remove("recording"); return; }
+  try { await askRecorder.start(); btn.textContent = "Stop"; btn.classList.add("recording"); banner(""); }
+  catch (err) { banner(err.message || "Microphone not available.", true); }
 });
 
 function withCitations(text) {

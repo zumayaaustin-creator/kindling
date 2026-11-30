@@ -37,7 +37,7 @@
     <section id="tab-add" class="panel active">
       <h2>Add a memory</h2>
       <p class="lead">A story Grandpa tells, a recipe card in Mom's handwriting, how Dad sharpens a knife,
-        the song sung at every birthday. Type it, paste a voice-note transcript, or photograph the card or letter.
+        the song sung at every birthday. Type it, record them telling it, upload a video of them doing it, or photograph the card or letter.
         Muse Ember reads it, files it, and suggests what to ask next.</p>
       <form id="add-form">
         <label>Who is sharing this?
@@ -47,10 +47,16 @@
           <textarea name="text" rows="9" placeholder="Write or paste the story, recipe, tradition or how-to here…"></textarea>
         </label>
         <div class="drop" id="drop">
-          <input type="file" id="files" accept="image/*" multiple hidden>
-          <p><button type="button" class="ghost" id="pick">Add photos</button>
-            of recipe cards, letters, notes or old documents (up to 6).</p>
+          <input type="file" id="files" accept="image/*,audio/*,video/*" multiple hidden>
+          <p>
+            <button type="button" class="ghost" id="pick">Add photos, recordings or videos</button>
+            <button type="button" class="ghost" id="rec">Record a voice memory</button>
+            <span class="mono dim" id="rec-time"></span>
+          </p>
+          <p class="hint dim">Recipe cards, letters and old documents (up to 6 photos), voice memos (up to 3), or short videos (up to 2).
+            Ember hears the recordings and watches the videos, so you don't have to type anything.</p>
           <div class="thumbs" id="thumbs"></div>
+          <div class="media-list" id="media-list"></div>
         </div>
         <div class="row">
           <button type="submit" class="primary" id="save">Save to the archive</button>
@@ -84,6 +90,7 @@
       <p class="lead">Ask anything. Ember searches the archive, reads the entries it needs, and answers only from what your family recorded, with sources.</p>
       <form id="ask-form" class="ask">
         <input name="question" maxlength="1000" placeholder="How did Grandma make her tamales?" autocomplete="off">
+        <button type="button" class="ghost" id="ask-mic" title="Ask out loud">Speak</button>
         <button type="submit" class="primary">Ask</button>
       </form>
       <div id="ask-log"></div>

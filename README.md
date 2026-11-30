@@ -6,10 +6,10 @@ Every family has knowledge that lives in one person's head or on one stained ind
 
 Kindling is a small web app where a family adds that knowledge in whatever form it already exists, and Muse Ember turns it into an archive the whole family can search and ask questions of.
 
-- **Add a memory.** Type or paste a story, a recipe, a tradition, a how-to, a letter or a voice-note transcript. Or photograph the handwritten recipe card or the old letter.
-- **Ember files it.** One Ember call reads the words and photos and returns a structured record: title, kind, summary, era, people (with family relations), places, tags, a verbatim transcription of any handwriting, and **three follow-up questions to ask the storyteller next**, so the archive grows richer each visit.
+- **Add a memory, however it exists.** Type a story, recipe, tradition, how-to or letter. Photograph the handwritten recipe card. **Record Grandpa telling the story** right in the browser. **Upload a video** of Mom folding tamales.
+- **Ember files it.** One Ember call reads the words, looks at the photos, listens to the recordings and watches the videos, then returns a structured record: title, kind, summary, era, people (with family relations), places, tags, a verbatim transcription of handwriting and speech, and **three follow-up questions to ask the storyteller next**, so the archive grows richer each visit. The original photos, recordings and videos stay attached.
 - **Browse by person.** Everyone Ember finds named becomes a person page, linked to every memory that mentions them.
-- **Ask the family.** "How did Grandma make her tamales?" Ember runs as a small tool-calling agent over the archive (search, read an entry, list people), answers only from what the family recorded, and cites each fact back to its entry like `[#12]`. If the archive doesn't say, it says so and suggests who to ask.
+- **Ask the family, out loud or typed.** "How did Grandma make her tamales?" Press Speak to ask by voice; Ember transcribes the question first. Ember runs as a small tool-calling agent over the archive (search, read an entry, list people), answers only from what the family recorded, and cites each fact back to its entry like `[#12]`. If the archive doesn't say, it says so and suggests who to ask.
 - **Token trace built in.** Every Ember call is logged with its prompt, reply, token counts and cost. A live meter shows spend against a hard budget, and the app refuses to call Ember once the budget is reached.
 
 All AI in Kindling runs on **Muse Ember (`muse-ember-1.0`) through the Meta Model API**. No other model is used anywhere. The archive stays on your own computer (SQLite + local files).
@@ -40,7 +40,7 @@ Browser (static/)            Kindling server (kindling/)               Meta Mode
 | `kindling/agents.py` | The two Ember jobs: structuring an entry and the cited question-answering agent with its tools. |
 | `kindling/archive.py` | SQLite schema, people linking, full-text search with BM25 ranking and snippets. |
 | `kindling/server.py` | Standard-library HTTP server and JSON API. |
-| `static/` | Single-page app, plain HTML/CSS/JS, no build step. |
+| `static/` | Single-page app, plain HTML/CSS/JS, no build step. Records from the microphone and converts audio to 16 kHz mono WAV in the browser. |
 | `scripts/export_trace.py` | Writes `TOKEN_TRACE.md` from the trace for the submission. |
 | `tests/` | End-to-end tests against a local mock of the Chat Completions API. |
 
@@ -88,7 +88,9 @@ The tests start a mock of the Chat Completions API locally, so they spend nothin
 
 ## Notes and limits
 
-- Voice notes: Ember doesn't take audio, and the rules allow only Ember, so paste a transcript of the voice note (your phone's own dictation works).
+- Media formats: Meta documents Ember input as JPEG/PNG/WebP images, MP4 video and WAV/MP3 audio. The browser converts other audio (including microphone recordings) to WAV. Videos that aren't MP4, such as iPhone .mov files, or are over 20 MB, go to Ember as four still frames plus their soundtrack.
+- Speech is transcribed by Ember itself, not the browser's speech recognition, so no other AI model is involved. If Ember returns no words for a recording, the app says so and keeps the recording.
+- Microphone recording needs the page at http://127.0.0.1 or https, which is how the app runs by default.
 - Kindling runs on one computer for one family. Sharing across a family's devices is the obvious next step.
 - Ember is told to use only facts in what the family added and to cite them; it can still misread hard handwriting, so the original photo is always kept beside the transcription.
 

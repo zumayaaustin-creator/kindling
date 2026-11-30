@@ -17,7 +17,18 @@ from . import config
 
 KINDS = ["story", "recipe", "tradition", "skill", "history", "letter", "person", "other"]
 
-_local = threading.local()
+# One shared connection for the whole server. Request threads come and go, so
+# a connection per thread would leak; a lock serializes access instead.
+_db_lock = threading.RLock()
+_state = {"conn": None, "path": None}
+
+
+def _locked(fn):
+    def wrapper(*args, **kwargs):
+        with _db_lock:
+            return fn(*args, **kwargs)
+    wrapper.__name__, wrapper.__doc__ = fn.__name__, fn.__doc__
+    return wrapper
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS entries (
@@ -63,16 +74,18 @@ def db_path() -> Path:
 
 
 def conn() -> sqlite3.Connection:
-    c = getattr(_local, "conn", None)
-    path = str(db_path())
-    if c is None or getattr(_local, "path", None) != path:
-        config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-        c = sqlite3.connect(path, check_same_thread=False)
-        c.row_factory = sqlite3.Row
-        c.execute("PRAGMA foreign_keys = ON")
-        c.executescript(SCHEMA)
-        _local.conn, _local.path = c, path
-    return c
+    with _db_lock:
+        path = str(db_path())
+        if _state["conn"] is None or _state["path"] != path:
+            if _state["conn"] is not None:
+                _state["conn"].close()
+            config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+            c = sqlite3.connect(path, check_same_thread=False)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA foreign_keys = ON")
+            c.executescript(SCHEMA)
+            _state["conn"], _state["path"] = c, path
+        return _state["conn"]
 
 
 def _key(name: str) -> str:
@@ -94,6 +107,7 @@ def _fts_row(entry_id: int) -> None:
     )
 
 
+@_locked
 def add_entry(*, structured: dict, original_text: str, told_by: str, images: list[str]) -> int:
     c = conn()
     kind = structured.get("kind") if structured.get("kind") in KINDS else "other"
@@ -160,11 +174,13 @@ def _entry_dict(row: sqlite3.Row, full: bool = True) -> dict:
     return d
 
 
+@_locked
 def get_entry(entry_id: int) -> dict | None:
     row = conn().execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
     return _entry_dict(row) if row else None
 
 
+@_locked
 def delete_entry(entry_id: int) -> bool:
     c = conn()
     cur = c.execute("DELETE FROM entries WHERE id = ?", (entry_id,))
@@ -180,6 +196,7 @@ def fts_query(text: str) -> str:
     return " OR ".join(f'"{w}"*' for w in words if w)
 
 
+@_locked
 def search(query: str = "", kind: str = "", person_id: int | None = None, limit: int = 50) -> list[dict]:
     c = conn()
     params: list = []
@@ -212,6 +229,7 @@ def search(query: str = "", kind: str = "", person_id: int | None = None, limit:
     return out
 
 
+@_locked
 def list_people() -> list[dict]:
     return [dict(r) for r in conn().execute(
         """SELECT p.id, p.name, p.relation, COUNT(ep.entry_id) AS entries
@@ -219,6 +237,7 @@ def list_people() -> list[dict]:
            GROUP BY p.id ORDER BY entries DESC, p.name""")]
 
 
+@_locked
 def stats() -> dict:
     c = conn()
     kinds = {r["kind"]: r["n"] for r in c.execute("SELECT kind, COUNT(*) AS n FROM entries GROUP BY kind")}

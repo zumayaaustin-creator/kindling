@@ -19,9 +19,18 @@ from urllib.parse import parse_qs, urlparse
 from . import agents, archive, config, ember
 
 STATIC = config.ROOT / "static"
-MAX_BODY = 25 * 1024 * 1024
+MAX_BODY = 64 * 1024 * 1024
 MAX_IMAGES = 6
-DATA_URL = re.compile(r"^data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$")
+MAX_AUDIO = 3
+MAX_VIDEO = 2
+# What Meta documents for Ember media input: JPEG/PNG/WebP images, MP4 video,
+# WAV/MP3 audio. The browser converts other formats before upload.
+MEDIA_TYPES = {
+    "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+    "audio/wav": ".wav", "audio/mpeg": ".mp3", "video/mp4": ".mp4",
+}
+DATA_URL = re.compile(r"^data:([a-z]+/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$")
+UPLOAD_NAME = re.compile(r"[0-9a-f]{24}\.(jpg|png|webp|wav|mp3|mp4)")
 
 
 def uploads_dir() -> Path:
@@ -30,16 +39,17 @@ def uploads_dir() -> Path:
     return d
 
 
-def save_image(data_url: str) -> str:
-    m = DATA_URL.match(data_url)
-    if not m:
-        raise ValueError("Images must be JPEG, PNG or WebP data URLs.")
+def save_media(data_url: str, allowed_prefix: str) -> str:
+    """Store one uploaded file; returns its file name under data/uploads."""
+    m = DATA_URL.match(data_url or "")
+    if not m or m.group(1) not in MEDIA_TYPES or not m.group(1).startswith(allowed_prefix):
+        kinds = ", ".join(k for k in MEDIA_TYPES if k.startswith(allowed_prefix))
+        raise ValueError(f"Unsupported file. Accepted here: {kinds}.")
     try:
         raw = base64.b64decode(m.group(2), validate=False)
     except binascii.Error:
-        raise ValueError("Image data is not valid base64.") from None
-    ext = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}[m.group(1)]
-    name = hashlib.sha256(raw).hexdigest()[:24] + ext
+        raise ValueError("File data is not valid base64.") from None
+    name = hashlib.sha256(raw).hexdigest()[:24] + MEDIA_TYPES[m.group(1)]
     (uploads_dir() / name).write_bytes(raw)
     return name
 
@@ -96,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._file(target)
             if url.path.startswith("/uploads/"):
                 name = url.path[len("/uploads/"):]
-                if not re.fullmatch(r"[0-9a-f]{24}\.(jpg|png|webp)", name):
+                if not UPLOAD_NAME.fullmatch(name):
                     return self._error(404, "Not found")
                 return self._file(uploads_dir() / name)
             if url.path == "/api/status":
@@ -135,14 +145,24 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/entries":
                 text = str(body.get("text") or "")[:20000]
                 images = list(body.get("images") or [])[:MAX_IMAGES]
+                audio = list(body.get("audio") or [])[:MAX_AUDIO]
+                video = list(body.get("video") or [])[:MAX_VIDEO]
                 told_by = str(body.get("told_by") or "")
-                if not text.strip() and not images:
-                    return self._error(400, "Add some words or at least one photo.")
-                names = [save_image(u) for u in images]
-                structured = agents.structure_entry(text, images, told_by)
+                if not text.strip() and not (images or audio or video):
+                    return self._error(400, "Add some words, a photo, a recording or a video.")
+                names = ([save_media(u, "image/") for u in images]
+                         + [save_media(u, "audio/") for u in audio]
+                         + [save_media(u, "video/") for u in video])
+                structured = agents.structure_entry(text, images, told_by, audio=audio, video=video)
                 entry_id = archive.add_entry(structured=structured, original_text=text,
                                              told_by=told_by, images=names)
                 return self._json(archive.get_entry(entry_id), 201)
+            if url.path == "/api/transcribe":
+                clip = str(body.get("audio") or "")
+                m = DATA_URL.match(clip)
+                if not m or m.group(1) not in ("audio/wav", "audio/mpeg"):
+                    return self._error(400, "Recording must be WAV or MP3.")
+                return self._json({"text": agents.transcribe_question(clip)})
             if url.path == "/api/ask":
                 question = str(body.get("question") or "").strip()[:1000]
                 if not question:

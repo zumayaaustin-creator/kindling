@@ -91,7 +91,7 @@ button.danger { color: var(--bad); border-color: rgba(255,107,107,.35); backgrou
 .person-card { text-align: left; }
 .person-card b { display: block; }
 
-.ask { display: grid; grid-template-columns: 1fr auto; gap: .6rem; }
+.ask { display: grid; grid-template-columns: 1fr auto auto; gap: .6rem; }
 .ask input { margin: 0; }
 .qa { border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius); padding: 1rem; margin-top: 1rem; }
 .qa .q { font-weight: 600; margin-bottom: .5rem; }
@@ -134,3 +134,15 @@ table.trace tr.err td { color: var(--bad); }
   table.trace th:nth-child(6), table.trace td:nth-child(6),
   table.trace th:nth-child(8), table.trace td:nth-child(8) { display: none; }
 }
+
+.hint { font-size: .85rem; margin-top: .4rem !important; }
+.media-list { display: flex; flex-direction: column; gap: .5rem; margin-top: .6rem; }
+.media-item { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius); padding: .4rem .6rem; }
+.media-item audio { height: 34px; }
+.media-item video { max-width: 220px; max-height: 140px; }
+.media-item .label { font-size: .85rem; color: var(--dim); flex: 1; min-width: 120px; }
+button.recording { border-color: var(--bad); color: var(--bad); }
+.detail .imgs audio { width: 100%; }
+.detail .imgs video { max-width: 100%; max-height: 360px; border: 1px solid var(--line); }
+.note { color: var(--ember-hot); font-size: .9rem; }

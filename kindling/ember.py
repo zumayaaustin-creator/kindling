@@ -90,17 +90,24 @@ def summary() -> dict:
 
 
 def _redact_images(messages: list[dict]) -> list[dict]:
-    """Keep the trace readable: swap base64 image data for a hash and size."""
+    """Keep the trace readable: swap base64 image, audio and video data for a hash and size."""
     out = []
     for m in messages:
         content = m.get("content")
         if isinstance(content, list):
             parts = []
             for part in content:
-                if part.get("type") == "image_url":
-                    url = (part.get("image_url") or {}).get("url", "")
+                kind = part.get("type")
+                if kind in ("image_url", "video_url"):
+                    url = (part.get(kind) or {}).get("url", "")
                     digest = hashlib.sha256(url.encode()).hexdigest()[:16]
-                    parts.append({"type": "image_url", "image_url": f"[image sha256:{digest} {len(url)} chars]"})
+                    label = "image" if kind == "image_url" else "video"
+                    parts.append({"type": kind, kind: f"[{label} sha256:{digest} {len(url)} chars]"})
+                elif kind == "input_audio":
+                    a = part.get("input_audio") or {}
+                    data = a.get("data", "")
+                    digest = hashlib.sha256(data.encode()).hexdigest()[:16]
+                    parts.append({"type": kind, kind: f"[audio {a.get('format')} sha256:{digest} {len(data)} chars]"})
                 else:
                     parts.append(part)
             m = {**m, "content": parts}

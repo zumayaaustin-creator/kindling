@@ -1,9 +1,10 @@
-"""The two jobs Muse Ember does in Kindling.
+"""The jobs Muse Ember does in Kindling.
 
-1. `structure_entry`: read what a family member added (typed words and/or
-   photos of handwritten cards, letters, notes) and return a structured
-   record: title, kind, people, era, places, tags, a transcription of any
-   handwriting, and follow-up questions to ask the elder next.
+1. `structure_entry`: read what a family member added (typed words, photos
+   of handwritten cards and letters, voice recordings, videos) and return a
+   structured record: title, kind, people, era, places, tags, a verbatim
+   transcription of handwriting and speech, and follow-up questions to ask
+   the elder next.
 
 2. `ask`: answer a family member's question from the archive. Ember gets
    the best search hits up front and can call tools (search, read an entry,
@@ -40,7 +41,7 @@ STRUCTURE_SCHEMA = {
         },
         "places": {"type": "array", "items": {"type": "string"}},
         "tags": {"type": "array", "items": {"type": "string"}, "description": "3-8 lowercase topic tags."},
-        "transcription": {"type": "string", "description": "Verbatim text read from the images; empty if no images."},
+        "transcription": {"type": "string", "description": "Verbatim text read from photos and words spoken in recordings or videos; empty if none."},
         "follow_up_questions": {
             "type": "array", "items": {"type": "string"},
             "description": "3 short questions a grandchild could ask the storyteller to capture what is missing.",
@@ -53,24 +54,48 @@ STRUCTURE_SYSTEM = (
     "traditions, skills and how-tos, family history, letters and notes about people. "
     "Read what was added and return ONLY a JSON object matching the schema. Rules: "
     "use only facts present in the input; never invent names, dates or places; "
-    "if images are attached, transcribe all readable handwriting or print verbatim into "
+    "if photos are attached, transcribe all readable handwriting or print verbatim into "
     "'transcription', keeping line breaks and marking unreadable words as [illegible]; "
+    "if voice recordings or videos are attached, transcribe what is said verbatim into "
+    "'transcription' too (label each part, e.g. 'Recording 1:' or 'Video 1:', and mark "
+    "unclear words as [inaudible]); for a video, also say in the summary what it shows "
+    "(e.g. hands folding dough); if an attachment has no audible speech or you could not "
+    "receive it, say so in 'transcription' rather than guessing; "
     "'people' lists real people named or clearly referred to (e.g. 'Grandma' with relation "
     "'grandmother'); pick the single best 'kind'; the follow-up questions should help the family "
     "capture missing details (quantities, who taught it, when, why it mattered)."
 )
 
 
-def structure_entry(text: str, images: list[str], told_by: str = "") -> dict:
-    """`images` are data URLs (data:image/jpeg;base64,...)."""
+def audio_part(data_url: str) -> dict:
+    """WAV/MP3 data URL -> Chat Completions input_audio part."""
+    header, _, b64 = data_url.partition(",")
+    fmt = "mp3" if "audio/mpeg" in header else "wav"
+    return {"type": "input_audio", "input_audio": {"data": b64, "format": fmt}}
+
+
+def media_parts(images: list[str], audio: list[str], video: list[str]) -> list[dict]:
+    parts: list[dict] = []
+    parts += [{"type": "image_url", "image_url": {"url": u}} for u in images]
+    parts += [audio_part(u) for u in audio]
+    parts += [{"type": "video_url", "video_url": {"url": u}} for u in video]
+    return parts
+
+
+def structure_entry(text: str, images: list[str], told_by: str = "",
+                    audio: list[str] | None = None, video: list[str] | None = None) -> dict:
+    """All media arrive as data URLs (data:image/jpeg;base64,... etc.)."""
+    audio, video = audio or [], video or []
     intro = f"Added by: {told_by or 'a family member'}.\n"
     if text.strip():
         intro += f"Their words:\n\"\"\"\n{text.strip()}\n\"\"\"\n"
     if images:
         intro += f"{len(images)} photo(s) attached; transcribe them.\n"
-    content: list[dict] = [{"type": "text", "text": intro}]
-    for url in images:
-        content.append({"type": "image_url", "image_url": {"url": url}})
+    if audio:
+        intro += f"{len(audio)} voice recording(s) attached; transcribe what is said.\n"
+    if video:
+        intro += f"{len(video)} video(s) attached; transcribe the speech and note what is shown.\n"
+    content: list[dict] = [{"type": "text", "text": intro}] + media_parts(images, audio, video)
     messages = [{"role": "system", "content": STRUCTURE_SYSTEM},
                 {"role": "user", "content": content}]
     rf = {"type": "json_schema",
@@ -88,6 +113,18 @@ def structure_entry(text: str, images: list[str], told_by: str = "") -> dict:
     data.setdefault("people", [])
     data.setdefault("tags", [])
     return data
+
+
+def transcribe_question(audio_data_url: str) -> str:
+    """Turn a spoken question into text so it can go through `ask`."""
+    messages = [
+        {"role": "system", "content": "Transcribe the spoken question in the audio exactly. "
+                                      "Reply with only the words spoken, nothing else. "
+                                      "If there is no audible speech, reply with an empty string."},
+        {"role": "user", "content": [{"type": "text", "text": "Transcribe this."}, audio_part(audio_data_url)]},
+    ]
+    msg = ember.chat(messages, purpose="transcribe_question", effort="minimal")
+    return (msg.get("content") or "").strip().strip('"')
 
 
 # ---------------------------------------------------------------- ask
