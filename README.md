@@ -14,7 +14,9 @@ Kindling is a small web app where a family adds that knowledge in whatever form 
 
 All AI in Kindling runs on **Muse Ember (`muse-ember-1.0`) through the Meta Model API**. No other model is used anywhere. The archive stays on your own computer (SQLite + local files).
 
-## Quick start
+## Install
+
+### Quick install
 
 Already have Python 3.10+ and git? Five commands:
 
@@ -26,9 +28,7 @@ cp .env.example .env          # Windows: copy .env.example .env
 python3 -m kindling           # Windows and Android: python -m kindling
 ```
 
-Then open http://127.0.0.1:8000 in your browser. New to this? Follow the full steps below.
-
-## Install
+Then open http://127.0.0.1:8000 in your browser. New to this? Follow steps 1 to 4 below.
 
 ### 1. What you need
 
