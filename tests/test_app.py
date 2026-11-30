@@ -1,0 +1,156 @@
+"""End-to-end tests against a mock Meta Model API. Run: python3 -m unittest -v"""
+import base64
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tests import mock_ember  # noqa: E402
+
+MOCK_SRV, MOCK_URL = mock_ember.start()
+TMP = tempfile.mkdtemp(prefix="kindling-test-")
+os.environ.update({"MODEL_API_KEY": "test-key", "EMBER_BASE_URL": MOCK_URL,
+                   "KINDLING_DATA_DIR": TMP, "EMBER_BUDGET_USD": "5"})
+
+from kindling import config, ember, server  # noqa: E402
+
+# 1x1 PNG
+PNG = "data:image/png;base64," + base64.b64encode(bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360000002000154a24f5f0000000049454e44ae426082")).decode()
+
+
+class AppTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = server.make_server("127.0.0.1", 0)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.srv.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def call(self, method, path, body=None):
+        req = urllib.request.Request(self.base + path, method=method,
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_01_status(self):
+        status, s = self.call("GET", "/api/status")
+        self.assertEqual(status, 200)
+        self.assertTrue(s["trace"]["key_configured"])
+        self.assertEqual(s["trace"]["model"], "muse-ember-1.0")
+        self.assertIn("recipe", s["kinds"])
+
+    def test_02_add_text_entry(self):
+        status, e = self.call("POST", "/api/entries", {
+            "told_by": "Aunt Rosa",
+            "text": "Every Christmas 1962 Grandma Lupe made tamales. She soaked the husks overnight."})
+        self.assertEqual(status, 201, e)
+        self.assertEqual(e["kind"], "recipe")
+        self.assertEqual(e["era"], "1960s")
+        names = {p["name"] for p in e["people"]}
+        self.assertEqual(names, {"Grandma Lupe", "Aunt Rosa"})
+        self.assertEqual(len(e["follow_up_questions"]), 3)
+        req = mock_ember.REQUESTS[-1]
+        self.assertEqual(req["auth"], "Bearer test-key")
+        self.assertEqual(req["path"], "/chat/completions")
+        self.assertEqual(req["body"]["model"], "muse-ember-1.0")
+        self.assertEqual(req["body"]["reasoning_effort"], "low")
+        self.assertEqual(req["body"]["response_format"]["type"], "json_schema")
+
+    def test_03_add_photo_entry(self):
+        status, e = self.call("POST", "/api/entries", {"told_by": "", "text": "", "images": [PNG]})
+        self.assertEqual(status, 201, e)
+        self.assertEqual(e["transcription"], "2 cups masa harina")
+        self.assertEqual(len(e["images"]), 1)
+        self.assertTrue((Path(TMP) / "uploads" / e["images"][0]).exists())
+        sent = mock_ember.REQUESTS[-1]["body"]["messages"][-1]["content"]
+        self.assertTrue(any(p["type"] == "image_url" for p in sent))
+        # The trace keeps a hash, not the image bytes.
+        last = ember.read_trace()[-1]
+        self.assertNotIn("base64", json.dumps(last["messages"]))
+
+    def test_04_search_and_filters(self):
+        _, hits = self.call("GET", "/api/entries?q=husks")
+        self.assertEqual(len(hits), 1)
+        self.assertIn("[husks]", hits[0]["snippet"])
+        _, recipes = self.call("GET", "/api/entries?kind=recipe")
+        self.assertTrue(all(h["kind"] == "recipe" for h in recipes))
+        _, people = self.call("GET", "/api/people")
+        lupe = next(p for p in people if p["name"] == "Grandma Lupe")
+        self.assertEqual(lupe["relation"], "grandmother")
+        _, about = self.call("GET", f"/api/entries?person={lupe['id']}")
+        self.assertEqual(len(about), 1)
+
+    def test_05_ask_uses_tools_and_cites(self):
+        status, r = self.call("POST", "/api/ask", {"question": "How did Grandma Lupe make tamales?"})
+        self.assertEqual(status, 200, r)
+        self.assertRegex(r["answer"], r"\[#\d+\]")
+        self.assertEqual(len(r["sources"]), 1)
+        self.assertTrue(any(s["tool"] == "read_entry" for s in r["steps"]))
+        first_ask = [q for q in mock_ember.REQUESTS if q["body"].get("tools")][-1]["body"]
+        self.assertEqual({t["function"]["name"] for t in first_ask["tools"]},
+                         {"search_archive", "read_entry", "list_people"})
+
+    def test_06_trace_and_cost(self):
+        status, t = self.call("GET", "/api/trace")
+        self.assertEqual(status, 200)
+        s = t["summary"]
+        self.assertEqual(s["totals"]["calls"], len(ember.read_trace()))
+        per_call = (1200 * 0.10 + 300 * 0.50) / 1e6
+        self.assertAlmostEqual(s["totals"]["cost_usd"], per_call * s["totals"]["calls"], places=9)
+        self.assertIn("structure_entry", s["by_purpose"])
+        self.assertIn("ask", s["by_purpose"])
+
+    def test_07_cost_tiers(self):
+        self.assertAlmostEqual(ember.cost_usd({"prompt_tokens": 1_000_000, "completion_tokens": 0}), 0.30)
+        self.assertAlmostEqual(ember.cost_usd({"prompt_tokens": 100_000, "completion_tokens": 1_000_000,
+                                               "prompt_tokens_details": {"cached_tokens": 50_000}}),
+                               (50_000 * 0.10 + 50_000 * 0.004 + 1_000_000 * 0.50) / 1e6)
+
+    def test_08_budget_guard(self):
+        old = config.BUDGET_USD
+        config.BUDGET_USD = 0.0001
+        try:
+            before = len(mock_ember.REQUESTS)
+            status, r = self.call("POST", "/api/ask", {"question": "anything"})
+            self.assertEqual(status, 402)
+            self.assertIn("Budget", r["error"])
+            self.assertEqual(len(mock_ember.REQUESTS), before)  # never reached the API
+        finally:
+            config.BUDGET_USD = old
+
+    def test_09_validation(self):
+        self.assertEqual(self.call("POST", "/api/entries", {"text": ""})[0], 400)
+        self.assertEqual(self.call("POST", "/api/entries", {"images": ["data:text/html;base64,AAAA"]})[0], 400)
+        self.assertEqual(self.call("POST", "/api/ask", {"question": " "})[0], 400)
+        self.assertEqual(self.call("GET", "/api/entries/9999")[0], 404)
+
+    def test_10_static_and_delete(self):
+        with urllib.request.urlopen(self.base + "/") as r:
+            self.assertIn(b"Kindling", r.read())
+        req = urllib.request.Request(self.base + "/static/../kindling/config.py")
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(req)
+        _, hits = self.call("GET", "/api/entries?q=husks")
+        status, r = self.call("DELETE", f"/api/entries/{hits[0]['id']}")
+        self.assertEqual((status, r["deleted"]), (200, True))
+        _, hits = self.call("GET", "/api/entries?q=husks")
+        self.assertEqual(hits, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kindling · Family knowledge</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="flame" aria-hidden="true"></span>
+      <div>
+        <h1>Kindling</h1>
+        <p class="tag">Keep the family's knowledge burning, one memory at a time.</p>
+      </div>
+    </div>
+    <div class="meter" id="meter" title="Muse Ember spend against the app budget">
+      <span class="mono" id="meter-spent">$0.0000</span>
+      <span class="meter-bar"><span id="meter-fill"></span></span>
+      <span class="mono dim" id="meter-budget">of $8.00</span>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="add" class="active">Add a memory</button>
+    <button role="tab" data-tab="archive">Archive</button>
+    <button role="tab" data-tab="people">People</button>
+    <button role="tab" data-tab="ask">Ask the family</button>
+    <button role="tab" data-tab="trace">Token trace</button>
+  </nav>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main>
+    <!-- ADD -->
+    <section id="tab-add" class="panel active">
+      <h2>Add a memory</h2>
+      <p class="lead">A story Grandpa tells, a recipe card in Mom's handwriting, how Dad sharpens a knife,
+        the song sung at every birthday. Type it, paste a voice-note transcript, or photograph the card or letter.
+        Muse Ember reads it, files it, and suggests what to ask next.</p>
+      <form id="add-form">
+        <label>Who is sharing this?
+          <input name="told_by" maxlength="120" placeholder="e.g. Aunt Rosa, or your own name">
+        </label>
+        <label>Their words
+          <textarea name="text" rows="9" placeholder="Write or paste the story, recipe, tradition or how-to here…"></textarea>
+        </label>
+        <div class="drop" id="drop">
+          <input type="file" id="files" accept="image/*" multiple hidden>
+          <p><button type="button" class="ghost" id="pick">Add photos</button>
+            of recipe cards, letters, notes or old documents (up to 6).</p>
+          <div class="thumbs" id="thumbs"></div>
+        </div>
+        <div class="row">
+          <button type="submit" class="primary" id="save">Save to the archive</button>
+          <span class="dim" id="add-status"></span>
+        </div>
+      </form>
+      <div id="add-result"></div>
+    </section>
+
+    <!-- ARCHIVE -->
+    <section id="tab-archive" class="panel">
+      <h2>The archive</h2>
+      <div class="filters">
+        <input id="search" type="search" placeholder="Search everything: tamales, the farm, 1962, Uncle Joe…">
+        <select id="kind-filter"><option value="">All kinds</option></select>
+      </div>
+      <div id="person-filter" class="dim"></div>
+      <div id="entries" class="grid"></div>
+    </section>
+
+    <!-- PEOPLE -->
+    <section id="tab-people" class="panel">
+      <h2>People in the archive</h2>
+      <p class="lead">Everyone Ember found named in the family's memories. Pick someone to see what's kept about them.</p>
+      <div id="people" class="people"></div>
+    </section>
+
+    <!-- ASK -->
+    <section id="tab-ask" class="panel">
+      <h2>Ask the family</h2>
+      <p class="lead">Ask anything. Ember searches the archive, reads the entries it needs, and answers only from what your family recorded, with sources.</p>
+      <form id="ask-form" class="ask">
+        <input name="question" maxlength="1000" placeholder="How did Grandma make her tamales?" autocomplete="off">
+        <button type="submit" class="primary">Ask</button>
+      </form>
+      <div id="ask-log"></div>
+    </section>
+
+    <!-- TRACE -->
+    <section id="tab-trace" class="panel">
+      <h2>Token trace</h2>
+      <p class="lead">Every Muse Ember call this app makes: purpose, tokens, cost. This is the prompt and token trace for the hackathon submission.</p>
+      <div class="row"><a class="ghost button" href="/api/trace.jsonl">Download trace (JSONL)</a></div>
+      <div id="trace-summary" class="stats"></div>
+      <table class="trace">
+        <thead><tr><th>Time (UTC)</th><th>Purpose</th><th>Effort</th><th class="num">In</th><th class="num">Out</th><th class="num">Reasoning</th><th class="num">Cost</th><th class="num">Sec</th></tr></thead>
+        <tbody id="trace-rows"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <dialog id="entry-dialog"><div id="entry-detail"></div></dialog>
+
+  <footer class="foot dim">All AI in Kindling runs on Muse Ember through the Meta Model API. Your archive stays on this computer.</footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>
