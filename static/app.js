@@ -57,8 +57,10 @@ async function refreshStatus() {
     KINDS = s.kinds;
     const t = s.trace;
     $("#meter-spent").textContent = usd(t.totals.cost_usd);
-    $("#meter-budget").textContent = "of $" + t.budget_usd.toFixed(2);
-    $("#meter-fill").style.width = Math.min(100, (t.totals.cost_usd / t.budget_usd) * 100) + "%";
+    const cap = t.budget_usd;
+    $("#meter-bar").hidden = !cap;
+    $("#meter-budget").textContent = cap ? "of $" + cap.toFixed(2) + " cap" : "";
+    if (cap) $("#meter-fill").style.width = Math.min(100, (t.totals.cost_usd / cap) * 100) + "%";
     if (!t.key_configured) banner("No Meta Model API key yet. Add MODEL_API_KEY to the .env file and restart (see README).", true);
     const sel = $("#kind-filter");
     if (sel.options.length === 1) KINDS.forEach((k) => sel.append(h("option", { value: k }, cap(k))));
@@ -451,7 +453,7 @@ async function loadTrace() {
     const t = summary.totals;
     $("#trace-summary").replaceChildren(
       stat(usd(t.cost_usd), "spent by the app"),
-      stat("$" + summary.remaining_usd.toFixed(2), "left of the app budget"),
+      summary.budget_usd && stat("$" + summary.remaining_usd.toFixed(2), "left under your cap"),
       stat(t.calls, "Ember calls"),
       stat(t.prompt_tokens.toLocaleString(), "input tokens"),
       stat(t.completion_tokens.toLocaleString(), "output tokens"),

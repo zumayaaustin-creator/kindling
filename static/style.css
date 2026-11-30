@@ -146,3 +146,5 @@ button.recording { border-color: var(--bad); color: var(--bad); }
 .detail .imgs audio { width: 100%; }
 .detail .imgs video { max-width: 100%; max-height: 360px; border: 1px solid var(--line); }
 .note { color: var(--ember-hot); font-size: .9rem; }
+
+[hidden] { display: none !important; }

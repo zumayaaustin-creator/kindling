@@ -37,9 +37,18 @@ MODEL = get("EMBER_MODEL", "muse-ember-1.0")
 # when unset, and reasoning tokens bill as output, so we pick it on purpose.
 EFFORT_STRUCTURE = get("EMBER_EFFORT_STRUCTURE", "low")
 EFFORT_ASK = get("EMBER_EFFORT_ASK", "low")
-# Hard stop for the app's own spend. The hackathon cap is $10 across ALL use,
-# so keep this under it and leave room for experiments outside the app.
-BUDGET_USD = float(get("EMBER_BUDGET_USD", "8.00"))
+# Optional hard stop on the app's own Ember spend, in USD. Unset (the default)
+# means no cap: the app just shows what it has spent.
+def _budget() -> float | None:
+    raw = get("EMBER_BUDGET_USD").strip()
+    try:
+        value = float(raw) if raw else 0.0
+    except ValueError:
+        value = 0.0
+    return value if value > 0 else None
+
+
+BUDGET_USD = _budget()
 TIMEOUT_S = float(get("EMBER_TIMEOUT_S", "120"))
 
 DATA_DIR = Path(get("KINDLING_DATA_DIR", str(ROOT / "data"))).resolve()

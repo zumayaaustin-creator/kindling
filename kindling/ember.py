@@ -1,7 +1,7 @@
 """A small client for Muse Ember on the Meta Model API.
 
 Every call goes through `chat()`, which:
-  * refuses to run once the app's budget is spent,
+  * refuses to run once an optional spending cap is reached,
   * logs the prompt, the response and the token usage to data/trace.jsonl,
   * works out the cost from Meta's list price.
 
@@ -82,7 +82,8 @@ def summary() -> dict:
     return {
         "model": config.MODEL,
         "budget_usd": config.BUDGET_USD,
-        "remaining_usd": max(config.BUDGET_USD - totals["cost_usd"], 0.0),
+        "remaining_usd": (max(config.BUDGET_USD - totals["cost_usd"], 0.0)
+                          if config.BUDGET_USD else None),
         "totals": totals,
         "by_purpose": by_purpose,
         "key_configured": bool(config.API_KEY),
@@ -147,9 +148,9 @@ def chat(messages: list[dict], *, purpose: str, effort: str = "low",
     """One Chat Completions call to Muse Ember. Returns the assistant message."""
     if not config.API_KEY:
         raise EmberError("MODEL_API_KEY is not set. Add it to .env (see README).")
-    if spent_usd() >= config.BUDGET_USD:
+    if config.BUDGET_USD and spent_usd() >= config.BUDGET_USD:
         raise BudgetExceeded(
-            f"Budget of ${config.BUDGET_USD:.2f} reached. Raise EMBER_BUDGET_USD only if you have credit left."
+            f"Spending cap of ${config.BUDGET_USD:.2f} reached. Raise or remove EMBER_BUDGET_USD to continue."
         )
 
     payload: dict[str, Any] = {

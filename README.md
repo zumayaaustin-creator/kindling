@@ -10,7 +10,7 @@ Kindling is a small web app where a family adds that knowledge in whatever form 
 - **Ember files it.** One Ember call reads the words, looks at the photos, listens to the recordings and watches the videos, then returns a structured record: title, kind, summary, era, people (with family relations), places, tags, a verbatim transcription of handwriting and speech, and **three follow-up questions to ask the storyteller next**, so the archive grows richer each visit. The original photos, recordings and videos stay attached.
 - **Browse by person.** Everyone Ember finds named becomes a person page, linked to every memory that mentions them.
 - **Ask the family, out loud or typed.** "How did Grandma make her tamales?" Press Speak to ask by voice; Ember transcribes the question first. Ember runs as a small tool-calling agent over the archive (search, read an entry, list people), answers only from what the family recorded, and cites each fact back to its entry like `[#12]`. If the archive doesn't say, it says so and suggests who to ask.
-- **Token trace built in.** Every Ember call is logged with its prompt, reply, token counts and cost. A live meter shows spend against a hard budget, and the app refuses to call Ember once the budget is reached.
+- **Token trace built in.** Every Ember call is logged with its prompt, reply, token counts and cost. A live meter shows what the app has spent, and you can set an optional spending cap.
 
 All AI in Kindling runs on **Muse Ember (`muse-ember-1.0`) through the Meta Model API**. No other model is used anywhere. The archive stays on your own computer (SQLite + local files).
 
@@ -129,7 +129,7 @@ Open **http://127.0.0.1:8000** in your browser. On Android, open it in Chrome wh
 
 Your archive is saved in the `data/` folder inside kindling. Back up that folder to keep your family's memories.
 
-Optional settings (budget, reasoning effort, port) are listed in `.env.example`.
+Optional settings (spending cap, reasoning effort, port) are listed in `.env.example`.
 
 ## Troubleshooting
 
@@ -141,7 +141,7 @@ Optional settings (budget, reasoning effort, port) are listed in `.env.example`.
 | `Address already in use` | Something else is using port 8000. Add `KINDLING_PORT=8001` to `.env`, restart, and open http://127.0.0.1:8001 |
 | A red banner says no API key is set | `.env` is missing, misnamed or in another folder. On Windows, Notepad may have saved it as `.env.txt`: run `ren .env.txt .env`. Restart the app after fixing it. |
 | `HTTP 401` or `HTTP 403` when saving or asking | The key is wrong or has no credits. Copy it again from dev.meta.ai with no spaces, save `.env`, restart. |
-| `Budget ... reached` | The app has spent its limit (`EMBER_BUDGET_USD`, $8 by default). See **Budget** below. |
+| `Spending cap ... reached` | You set `EMBER_BUDGET_USD` and the app has spent that much. Raise it or remove the line, then restart. See **Spending and the optional cap** below. |
 | The record or Speak button does nothing | The browser only allows the microphone on `http://127.0.0.1` or `http://localhost`. Use one of those addresses, and allow microphone access when the browser asks. |
 | A video is replaced by still frames | Only MP4 files under 20 MB go to Ember whole. Others (like iPhone `.mov`) are sent as four frames plus their sound. This is expected. |
 
@@ -163,12 +163,12 @@ Browser (static/)            Kindling server (kindling/)               Meta Mode
                                     1. FTS search runs first (free), top hits go in the prompt
                                     2. Ember may call tools: search_archive, read_entry, list_people
                                     3. up to 4 tool rounds, then a cited answer
-                                  every call → ember.chat → data/trace.jsonl (+ budget guard)
+                                  every call → ember.chat → data/trace.jsonl (+ optional spending cap)
 ```
 
 | File | What it does |
 |---|---|
-| `kindling/ember.py` | The only place that talks to the model. Budget guard, cost math, trace logging (images stored as a hash, not bytes). |
+| `kindling/ember.py` | The only place that talks to the model. Optional spending cap, cost math, trace logging (images stored as a hash, not bytes). |
 | `kindling/agents.py` | The Ember jobs: structuring an entry, transcribing a spoken question, and the cited question-answering agent with its tools. |
 | `kindling/archive.py` | SQLite schema, people linking, full-text search with BM25 ranking and snippets. |
 | `kindling/server.py` | Standard-library HTTP server and JSON API. |
@@ -178,9 +178,17 @@ Browser (static/)            Kindling server (kindling/)               Meta Mode
 
 No third-party Python packages: Python 3.10+ and a browser are all you need (see **Install** above).
 
-## Budget
+## Spending and the optional cap
 
-The hackathon's $10 covers *all* Meta Model API use, so the app stops itself at **$8.00** by default (`EMBER_BUDGET_USD`), leaving room for testing outside the app. The meter in the header and the **Token trace** tab show live spend. Typical costs at `low` effort are fractions of a cent per memory or question.
+Kindling pays Meta per token through your own API key. The meter in the header and the **Token trace** tab show what the app has spent so far. Typical costs at `low` effort are fractions of a cent per memory or question.
+
+There is no spending cap by default. To set one, add a line like this to `.env` and restart:
+
+```
+EMBER_BUDGET_USD=5
+```
+
+Once the app has spent that much, it stops calling Ember and says so. Remove the line, or raise the number, to carry on. The cap counts only this app's calls, logged in `data/trace.jsonl`.
 
 ## Token trace for the submission
 
@@ -199,7 +207,7 @@ This writes `TOKEN_TRACE.md`. The raw JSONL can also be downloaded from the Toke
 python3 -m unittest -v
 ```
 
-The tests start a mock of the Chat Completions API locally, so they spend nothing. They cover adding text, photo, voice and video entries, spoken questions, structured output, people linking, search, the tool-calling ask loop and its citations, cost math (including Meta's over-200K-token tier), the budget guard, input validation and path safety.
+The tests start a mock of the Chat Completions API locally, so they spend nothing. They cover adding text, photo, voice and video entries, spoken questions, structured output, people linking, search, the tool-calling ask loop and its citations, cost math (including Meta's over-200K-token tier), the optional spending cap, input validation and path safety.
 
 ## Notes and limits
 

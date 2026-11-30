@@ -16,7 +16,8 @@ from tests import mock_ember  # noqa: E402
 MOCK_SRV, MOCK_URL = mock_ember.start()
 TMP = tempfile.mkdtemp(prefix="kindling-test-")
 os.environ.update({"MODEL_API_KEY": "test-key", "EMBER_BASE_URL": MOCK_URL,
-                   "KINDLING_DATA_DIR": TMP, "EMBER_BUDGET_USD": "5"})
+                   "KINDLING_DATA_DIR": TMP})
+os.environ.pop("EMBER_BUDGET_USD", None)
 
 from kindling import config, ember, server  # noqa: E402
 
@@ -57,6 +58,9 @@ class AppTest(unittest.TestCase):
         self.assertTrue(s["trace"]["key_configured"])
         self.assertEqual(s["trace"]["model"], "muse-ember-1.0")
         self.assertIn("recipe", s["kinds"])
+        # No spending cap unless one is set.
+        self.assertIsNone(s["trace"]["budget_usd"])
+        self.assertIsNone(s["trace"]["remaining_usd"])
 
     def test_02_add_text_entry(self):
         status, e = self.call("POST", "/api/entries", {
@@ -163,7 +167,7 @@ class AppTest(unittest.TestCase):
             before = len(mock_ember.REQUESTS)
             status, r = self.call("POST", "/api/ask", {"question": "anything"})
             self.assertEqual(status, 402)
-            self.assertIn("Budget", r["error"])
+            self.assertIn("Spending cap", r["error"])
             self.assertEqual(len(mock_ember.REQUESTS), before)  # never reached the API
         finally:
             config.BUDGET_USD = old

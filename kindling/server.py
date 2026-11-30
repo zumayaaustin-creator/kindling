@@ -195,7 +195,8 @@ def main():
     srv = make_server()
     host, port = srv.server_address[:2]
     print(f"Kindling is running at http://{host}:{port}")
-    print(f"Model: {config.MODEL}  ·  app budget: ${config.BUDGET_USD:.2f}  ·  data: {config.DATA_DIR}")
+    cap = f"spending cap: ${config.BUDGET_USD:.2f}" if config.BUDGET_USD else "no spending cap"
+    print(f"Model: {config.MODEL}  ·  {cap}  ·  data: {config.DATA_DIR}")
     if not config.API_KEY:
         print("Warning: MODEL_API_KEY is not set. Copy .env.example to .env and add your key.")
     try:
