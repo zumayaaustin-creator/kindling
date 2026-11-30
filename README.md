@@ -28,7 +28,7 @@ cp .env.example .env          # Windows: copy .env.example .env
 python3 -m kindling           # Windows and Android: python -m kindling
 ```
 
-Then open http://127.0.0.1:8000 in your browser. New to this? Follow steps 1 to 4 below.
+Then open the address it prints (normally http://127.0.0.1:8765) in your browser. New to this? Follow steps 1 to 4 below.
 
 ### 1. What you need
 
@@ -122,10 +122,10 @@ python -m kindling      # Windows and Android (Termux)
 You should see:
 
 ```
-Kindling is running at http://127.0.0.1:8000
+  Kindling is running. Open this address in your browser:  http://127.0.0.1:8765
 ```
 
-Open **http://127.0.0.1:8000** in your browser. On Android, open it in Chrome while Termux keeps running. To stop the app, press **Ctrl+C** in the terminal.
+Open the address it prints, normally **http://127.0.0.1:8765**, in your browser. If that port is taken by another program, Kindling picks the next free one (8766, 8767…) and prints that address instead, so always use the one shown. On Android, open it in Chrome while Termux keeps running. To stop the app, press **Ctrl+C** in the terminal.
 
 Your archive is saved in the `data/` folder inside kindling. Back up that folder to keep your family's memories.
 
@@ -138,7 +138,9 @@ Optional settings (spending cap, reasoning effort, port) are listed in `.env.exa
 | `python3: command not found` or `python: command not found` | Try the other name (`python` vs `python3`, or `py` on Windows). If neither works, Python isn't installed or isn't on PATH: reinstall it and, on Windows, tick **Add python.exe to PATH**. |
 | `No module named kindling` | You're not inside the kindling folder. `cd` into it (the one that contains `README.md`) and run the command again. |
 | A Python version older than 3.10 | Install a newer Python from python.org. |
-| `Address already in use` | Something else is using port 8000. Add `KINDLING_PORT=8001` to `.env`, restart, and open http://127.0.0.1:8001 |
+| The browser won't open the page, or the terminal fills with lines like `GET /health 404` | Another program on your computer is using the same port, and its own checks are hitting Kindling. Update to the latest Kindling (`git pull`), which refuses to share a port and moves to a free one. Then open exactly the address the terminal prints. |
+| `Kindling could not start. Another program is already using port …` | You set `KINDLING_PORT` to a port that's taken. Change it to another number (for example `KINDLING_PORT=8865`) in `.env`, or remove the line, and start again. |
+| Windows: the app stops responding after you click in the terminal | Clicking inside a PowerShell or Command Prompt window can pause the program while text is selected. Press **Enter** or **Esc** in that window to resume. |
 | A red banner says no API key is set | `.env` is missing, misnamed or in another folder. On Windows, Notepad may have saved it as `.env.txt`: run `ren .env.txt .env`. Restart the app after fixing it. |
 | `HTTP 401` or `HTTP 403` when saving or asking | The key is wrong or has no credits. Copy it again from dev.meta.ai with no spaces, save `.env`, restart. |
 | `Spending cap ... reached` | You set `EMBER_BUDGET_USD` and the app has spent that much. Raise it or remove the line, then restart. See **Spending and the optional cap** below. |

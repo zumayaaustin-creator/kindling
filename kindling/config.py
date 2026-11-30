@@ -53,7 +53,10 @@ TIMEOUT_S = float(get("EMBER_TIMEOUT_S", "120"))
 
 DATA_DIR = Path(get("KINDLING_DATA_DIR", str(ROOT / "data"))).resolve()
 HOST = get("KINDLING_HOST", "127.0.0.1")
-PORT = int(get("KINDLING_PORT", "8000"))
+# 8765 rather than the crowded 8000. If KINDLING_PORT is not set and the port
+# is busy, the server tries the next few ports instead.
+PORT_SET = bool(get("KINDLING_PORT").strip())
+PORT = int(get("KINDLING_PORT", "8765") or "8765")
 
 # Meta Model API list price for muse-ember-1.0, USD per 1M tokens.
 PRICE = {

@@ -180,6 +180,32 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/ask", {"question": " "})[0], 400)
         self.assertEqual(self.call("GET", "/api/entries/9999")[0], 404)
 
+    def test_09b_health(self):
+        self.assertEqual(self.call("GET", "/health"), (200, {"status": "ok", "app": "kindling"}))
+
+    def test_09c_busy_port(self):
+        import socket
+        blocker = socket.socket()
+        blocker.bind(("127.0.0.1", 0))
+        blocker.listen()
+        busy = blocker.getsockname()[1]
+        old = (config.PORT, config.PORT_SET)
+        try:
+            # A port the user picked that is busy: clear message, no silent sharing.
+            config.PORT, config.PORT_SET = busy, True
+            with self.assertRaises(SystemExit) as cm:
+                server.bind_server()
+            self.assertIn(f"port {busy}", str(cm.exception))
+            self.assertIn("KINDLING_PORT", str(cm.exception))
+            # The default port busy: move to the next free one.
+            config.PORT, config.PORT_SET = busy, False
+            srv = server.bind_server()
+            self.assertNotEqual(srv.server_address[1], busy)
+            srv.server_close()
+        finally:
+            config.PORT, config.PORT_SET = old
+            blocker.close()
+
     def test_10_static_and_delete(self):
         with urllib.request.urlopen(self.base + "/") as r:
             self.assertIn(b"Kindling", r.read())

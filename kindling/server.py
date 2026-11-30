@@ -10,6 +10,8 @@ import hashlib
 import json
 import mimetypes
 import re
+import socket
+import sys
 import traceback
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -109,6 +111,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not UPLOAD_NAME.fullmatch(name):
                     return self._error(404, "Not found")
                 return self._file(uploads_dir() / name)
+            if url.path in ("/health", "/api/health"):
+                return self._json({"status": "ok", "app": "kindling"})
             if url.path == "/api/status":
                 return self._json({"stats": archive.stats(), "trace": ember.summary(),
                                    "kinds": archive.KINDS})
@@ -187,22 +191,72 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"deleted": ok}, 200 if ok else 404)
 
 
+class KindlingServer(ThreadingHTTPServer):
+    """An HTTP server that refuses to share its port.
+
+    Python's default turns on address reuse. On Windows that lets a second
+    program bind a port that is already in use, so the browser can end up
+    talking to the other program. Here the bind is exclusive everywhere.
+    """
+    allow_reuse_address = sys.platform != "win32"  # SO_REUSEADDR is safe on Linux/macOS
+    daemon_threads = True
+
+    def server_bind(self):
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def port_in_use(host: str, port: int) -> bool:
+    """True if something already answers on host:port."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex((host, port)) == 0
+
+
 def make_server(host: str | None = None, port: int | None = None) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host or config.HOST, config.PORT if port is None else port), Handler)
+    return KindlingServer((host or config.HOST, config.PORT if port is None else port), Handler)
+
+
+def bind_server() -> ThreadingHTTPServer:
+    """Bind the configured port, or the next free one if the user didn't pick one."""
+    host = config.HOST
+    candidates = [config.PORT] if config.PORT_SET else list(range(config.PORT, config.PORT + 10))
+    busy = []
+    for port in candidates:
+        if port_in_use(host, port):
+            busy.append(port)
+            continue
+        try:
+            return make_server(host, port)
+        except OSError:
+            busy.append(port)
+    ports = ", ".join(str(p) for p in busy)
+    hint = (f"Another program is already using port {ports}. Pick a free one by adding a line like "
+            f"KINDLING_PORT={busy[-1] + 100} to your settings file, then start Kindling again.")
+    raise SystemExit(f"Kindling could not start. {hint}")
 
 
 def main():
-    srv = make_server()
+    srv = bind_server()
     host, port = srv.server_address[:2]
-    print(f"Kindling is running at http://{host}:{port}")
+    url = f"http://{host}:{port}"
+    if port != config.PORT:
+        print(f"Port {config.PORT} was busy, so Kindling is using port {port} instead.")
+    print("")
+    print(f"  Kindling is running. Open this address in your browser:  {url}")
+    print("")
     cap = f"spending cap: ${config.BUDGET_USD:.2f}" if config.BUDGET_USD else "no spending cap"
     print(f"Model: {config.MODEL}  ·  {cap}  ·  data: {config.DATA_DIR}")
     if not config.API_KEY:
         print("Warning: MODEL_API_KEY is not set. Copy .env.example to .env and add your key.")
+    print("Press Ctrl+C to stop.")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        srv.server_close()
 
 
 if __name__ == "__main__":
