@@ -57,10 +57,10 @@ async function refreshStatus() {
     KINDS = s.kinds;
     const t = s.trace;
     $("#meter-spent").textContent = usd(t.totals.cost_usd);
-    const cap = t.budget_usd;
-    $("#meter-bar").hidden = !cap;
-    $("#meter-budget").textContent = cap ? "of $" + cap.toFixed(2) + " cap" : "";
-    if (cap) $("#meter-fill").style.width = Math.min(100, (t.totals.cost_usd / cap) * 100) + "%";
+    const budget = t.budget_usd;
+    $("#meter-bar").hidden = !budget;
+    $("#meter-budget").textContent = budget ? "of $" + budget.toFixed(2) + " cap" : "";
+    if (budget) $("#meter-fill").style.width = Math.min(100, (t.totals.cost_usd / budget) * 100) + "%";
     $("#dryrun").hidden = !t.dry_run;
     if (!t.key_configured && !t.dry_run) banner("No Meta Model API key yet. Add MODEL_API_KEY to the .env file and restart (see README).", true);
     const sel = $("#kind-filter");
@@ -211,7 +211,7 @@ function renderThumbs() {
 }
 
 // Record from the microphone. Works on localhost and https only.
-function makeRecorder(onDone, timeEl) {
+function makeRecorder(onDone, timeEl, onFail) {
   let rec = null, chunks = [], timer = null, started = 0;
   return {
     get active() { return !!rec; },
@@ -229,7 +229,9 @@ function makeRecorder(onDone, timeEl) {
         try {
           const { blob, seconds } = await toWav(await new Blob(chunks).arrayBuffer());
           onDone(await readAsDataURL(blob), seconds);
-        } catch (e) { banner("Couldn't use that recording: " + e.message, true); }
+        } catch (e) {
+          if (onFail) onFail(e); else banner("Couldn't use that recording: " + e.message, true);
+        }
       };
       rec.start();
       started = Date.now();
@@ -268,7 +270,7 @@ drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove
 $("#add-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.target;
-  const text = form.text.value;
+  const text = form.elements.text.value;
   if (memoryRecorder.active) { banner("Stop the recording first."); return; }
   if (!text.trim() && !pending.length && !pendingAudio.length && !pendingVideo.length) {
     banner("Add some words, a photo, a recording or a video first."); return;
@@ -279,10 +281,10 @@ $("#add-form").addEventListener("submit", async (e) => {
   banner("");
   try {
     const entry = await api("/api/entries", { method: "POST", body: {
-      text, told_by: form.told_by.value, images: pending,
+      text, told_by: form.elements.told_by.value, images: pending,
       audio: pendingAudio.map((a) => a.url), video: pendingVideo.map((v) => v.url) } });
-    const hadSound = pendingAudio.length || pendingVideo.length;
-    form.text.value = "";
+    const hadSound = pendingAudio.length > 0 || pendingVideo.length > 0;
+    form.elements.text.value = "";
     pending = []; pendingAudio = []; pendingVideo = [];
     renderThumbs();
     $("#add-status").textContent = "Saved.";
@@ -397,18 +399,20 @@ function entryDetail(e, inDialog = false) {
     h("div", { class: "meta" },
       e.era && h("span", {}, "Era: " + e.era),
       e.told_by && h("span", {}, "Shared by " + e.told_by),
-      e.places.length && h("span", {}, "Places: " + e.places.join(", ")),
+      e.places.length > 0 && h("span", {}, "Places: " + e.places.join(", ")),
       h("span", { class: "mono" }, "#" + e.id)),
     h("p", {}, e.summary),
-    e.people.length && h("div", { class: "chips" }, e.people.map((p) =>
+    e.people.length > 0 && h("div", { class: "chips" }, e.people.map((p) =>
       h("span", { class: "chip person", title: p.role, onclick: () => { $("#entry-dialog").close(); filterPerson(p); } },
         p.name + (p.relation ? " · " + p.relation : "")))),
     artifactLens(e),
     e.original_text && h("div", {}, h("h4", {}, "In their words"), h("div", { class: "body" }, e.original_text)),
-    e.follow_up_questions && e.follow_up_questions.length && h("div", { class: "followups" },
+    e.follow_up_questions && e.follow_up_questions.length > 0 && h("div", { class: "followups" },
       h("b", {}, "Ask " + (e.told_by || "them") + " next"),
-      h("ul", {}, e.follow_up_questions.map((q) => h("li", {}, q)))),
-    e.tags.length && h("div", { class: "chips" }, e.tags.map((t) => h("span", { class: "chip" }, "#" + t))));
+      h("ul", {}, e.follow_up_questions.map((q) => h("li", {}, q))),
+      h("button", { type: "button", class: "primary campfire-start", onclick: () => openCampfire(e.id) },
+        "Continue the story")),
+    e.tags.length > 0 && h("div", { class: "chips" }, e.tags.map((t) => h("span", { class: "chip" }, "#" + t))));
 }
 
 // Artifact Lens: the original photos beside what Ember read from them, so the
@@ -440,6 +444,104 @@ function mediaEl(name) {
   return h("img", { src, alt: "Attached photo" });
 }
 
+// ------------------------------------------------------------ campfire interview
+// One follow-up question at a time, answered out loud. The answer is written
+// down by Ember and added to the memory; the recording is kept with it.
+let campfire = null;
+
+async function openCampfire(id) {
+  let e;
+  try { e = await api("/api/entries/" + id); } catch (err) { banner(err.message, true); return; }
+  const dlg = $("#entry-dialog");
+  campfire = { entry: e, index: 0, answered: 0, cancelled: false, recorder: null };
+  campfire.recorder = makeRecorder((url) => {
+    const c = campfire;
+    if (c && !c.cancelled) saveCampfireAnswer({ audio: url });
+  }, null, (err) => {
+    if (campfire && !campfire.cancelled) renderCampfire("ready", "Couldn't use that recording: " + err.message);
+  });
+  dlg.classList.add("campfire-mode");
+  if (!dlg.open) dlg.showModal();
+  renderCampfire();
+}
+
+function closeCampfire(backToEntry = true) {
+  const c = campfire;
+  if (!c) return;
+  c.cancelled = true;
+  if (c.recorder.active) c.recorder.stop();
+  clearInterval(c.tick);
+  campfire = null;
+  $("#entry-dialog").classList.remove("campfire-mode");
+  if (backToEntry) openEntry(c.entry.id);
+  if (c.answered) loadEntries();
+}
+$("#entry-dialog").addEventListener("close", () => closeCampfire(false));
+
+function renderCampfire(state = "ready", note = "") {
+  const c = campfire;
+  if (!c) return;
+  const qs = c.entry.follow_up_questions || [];
+  const box = $("#entry-detail");
+  if (c.index >= qs.length) {
+    box.replaceChildren(h("div", { class: "campfire" },
+      h("div", { class: "campfire-glow done", "aria-hidden": "true" }),
+      h("p", { class: "campfire-q" }, c.answered ? "That's every question for now. Thank you." : "No questions left for this memory."),
+      c.answered && h("p", { class: "dim" }, c.answered === 1 ? "Your answer is kept with the memory." : `All ${c.answered} answers are kept with the memory.`),
+      h("div", { class: "row center" }, h("button", { class: "primary", onclick: () => closeCampfire() }, "Back to the memory"))));
+    return;
+  }
+  const q = qs[c.index];
+  const busy = state === "saving";
+  const recording = state === "recording";
+  const mic = h("button", { type: "button", class: "ember-mic" + (recording ? " live" : ""), disabled: busy,
+    "aria-label": recording ? "Stop and save the answer" : "Record the answer",
+    onclick: async () => {
+      if (c.recorder.active) { c.recorder.stop(); renderCampfire("saving", "Ember is writing down the answer…"); return; }
+      try { await c.recorder.start(); c.started = Date.now(); renderCampfire("recording"); }
+      catch (err) { renderCampfire("ready", err.message || "Microphone not available. You can type the answer instead."); }
+    } }, h("span", { class: "ember-core", "aria-hidden": "true" }));
+  const timer = h("span", { class: "mono campfire-time" }, recording ? "● 0:00" : "");
+  clearInterval(c.tick);
+  if (recording) c.tick = setInterval(() => { timer.textContent = "● " + fmtTime((Date.now() - c.started) / 1000); }, 250);
+  const typed = h("textarea", { rows: 3, placeholder: "Or type the answer here…", disabled: busy });
+  box.replaceChildren(h("div", { class: "campfire" },
+    h("div", { class: "campfire-top" },
+      h("span", { class: "dim" }, "Campfire · " + c.entry.title),
+      h("span", { class: "dim mono" }, `${c.index + 1} of ${qs.length}`)),
+    h("p", { class: "campfire-q" }, q),
+    h("div", { class: "campfire-mic" }, mic,
+      h("span", { class: "campfire-hint" }, busy ? note : recording ? "Tap the ember when you're done" : "Tap the ember and answer out loud"),
+      timer),
+    !recording && !busy && note && h("p", { class: "campfire-note" }, note),
+    !recording && h("details", { class: "campfire-type" }, h("summary", {}, "Rather type it?"), typed,
+      h("div", { class: "row" }, h("button", { type: "button", disabled: busy, onclick: () => {
+        if (typed.value.trim()) saveCampfireAnswer({ text: typed.value.trim() });
+      } }, "Save answer"))),
+    h("div", { class: "row center" },
+      h("button", { type: "button", class: "ghost", disabled: busy || recording, onclick: () => { c.index++; renderCampfire(); } }, "Skip this question"),
+      h("button", { type: "button", class: "ghost", disabled: busy, onclick: () => closeCampfire() }, "Back to the memory"))));
+  if (busy) mic.append(h("span", { class: "spinner" }));
+}
+
+async function saveCampfireAnswer(answer) {
+  const c = campfire;
+  const qs = c.entry.follow_up_questions;
+  const question = qs[c.index];
+  renderCampfire("saving", answer.audio ? "Ember is writing down the answer…" : "Saving…");
+  try {
+    const updated = await api(`/api/entries/${c.entry.id}/answer`, { method: "POST", body: { question, ...answer } });
+    if (campfire !== c) return;
+    c.answered++;
+    // The server retires the answered question; skipped ones stay behind us.
+    c.entry = { ...updated, follow_up_questions: qs.filter((_, i) => i !== c.index) };
+    const said = updated.original_text.split("\n").filter((l) => l.startsWith("A: ")).pop() || "";
+    renderCampfire("ready", "Kept with the memory: " + said.slice(3, 160) + (said.length > 163 ? "…" : ""));
+  } catch (err) {
+    if (campfire === c) renderCampfire("ready", "That answer wasn't saved: " + err.message);
+  } finally { refreshStatus(); }
+}
+
 // ------------------------------------------------------------ people
 function filterPerson(p) { personFilter = p; showTab("archive"); }
 
@@ -456,7 +558,7 @@ async function loadPeople() {
 // ------------------------------------------------------------ ask
 $("#ask-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const input = e.target.question;
+  const input = e.target.elements.question;
   const question = input.value.trim();
   if (!question) return;
   const block = h("div", { class: "qa" }, h("div", { class: "q" }, question),
@@ -466,7 +568,7 @@ $("#ask-form").addEventListener("submit", async (e) => {
   try {
     const r = await api("/api/ask", { method: "POST", body: { question } });
     block.replaceChildren(h("div", { class: "q" }, question), h("div", { class: "a" }, withCitations(r.answer)),
-      r.sources.length && h("div", { class: "evidence" },
+      r.sources.length > 0 && h("div", { class: "evidence" },
         h("span", { class: "evidence-label" }, "From the family's own records"),
         h("div", { class: "evidence-row" }, r.sources.map(evidenceChip))),
       h("div", { class: "steps" }, r.steps.map((s) => `${s.auto ? "auto" : "tool"}: ${s.tool}(${JSON.stringify(s.args)}) → ${s.found}`).join("\n")));
@@ -476,7 +578,7 @@ $("#ask-form").addEventListener("submit", async (e) => {
 });
 
 const askRecorder = makeRecorder(async (url) => {
-  const input = $("#ask-form").question;
+  const input = $("#ask-form").elements.question;
   const mic = $("#ask-mic");
   mic.disabled = true;
   input.value = "";
