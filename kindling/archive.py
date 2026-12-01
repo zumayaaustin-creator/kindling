@@ -193,6 +193,25 @@ def append_answer(entry_id: int, question: str, answer: str, media: list[str]) -
 
 
 @_locked
+def attach_voice(entry_id: int, media: str, read_by: str = "") -> dict | None:
+    """Add a family member's recording of a memory being read aloud. No AI call."""
+    c = conn()
+    row = c.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
+    if not row:
+        return None
+    files = json.loads(row["images"]) + [media]
+    text = row["original_text"]
+    who = read_by.strip()[:120]
+    if who:
+        text = (text.rstrip() + f"\n\n[Read aloud by {who}.]").strip()
+    c.execute("UPDATE entries SET images = ?, original_text = ? WHERE id = ?",
+              (json.dumps(files), text, entry_id))
+    _fts_row(entry_id)
+    c.commit()
+    return _entry_dict(c.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone())
+
+
+@_locked
 def get_entry(entry_id: int) -> dict | None:
     row = conn().execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
     return _entry_dict(row) if row else None

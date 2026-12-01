@@ -559,6 +559,8 @@ function entryDetail(e, inDialog = false) {
       e.places.length > 0 && h("span", {}, "Places: " + e.places.join(", ")),
       h("span", { class: "mono" }, "#" + e.id)),
     h("p", {}, e.summary),
+    h("button", { type: "button", class: "primary play-memory", onclick: () => openPlayer(e.id) },
+      h("span", { class: "play-icon", "aria-hidden": "true" }), "Play this memory"),
     e.people.length > 0 && h("div", { class: "chips" }, e.people.map((p) =>
       h("span", { class: "chip person", title: p.role, onclick: () => { $("#entry-dialog").close(); filterPerson(p); } },
         p.name + (p.relation ? " · " + p.relation : "")))),
@@ -601,6 +603,289 @@ function mediaEl(name) {
   return h("img", { src, alt: "Attached photo" });
 }
 
+// ------------------------------------------------------------ living memory player
+// Plays a memory as a short reel: the photo drifting slowly (Ken Burns), the
+// words fading in a line at a time. If the family recorded a voice, it plays
+// underneath. If not, the reel is silent ("documentary" mode) and can add a
+// quiet fire crackle made in the browser, or an archivist's computer voice
+// that is labelled as such. It never imitates a relative. At the end of a
+// silent reel, anyone can lend their own voice by reading the memory aloud.
+// None of this calls Ember.
+const CAPTION_MS = 3600;
+let reel = null;
+
+function reelCaptions(e) {
+  const clean = (t) => String(t || "").replace(/\[Dry run\]\s*/g, "").trim();
+  let lines = clean(e.transcription).split(/\n+/)
+    .map((l) => l.replace(/^(Photo|Recording|Video)\s*\d+:\s*/i, "").trim()).filter(Boolean);
+  if (!lines.length) lines = (clean(e.summary) + " " + clean(e.original_text).split(/\n\nQ: /)[0])
+    .split(/(?<=[.!?])\s+/).map((l) => l.trim()).filter(Boolean);
+  // Long lines are split so each caption reads in a few seconds.
+  const out = [];
+  for (const l of lines) {
+    if (l.length <= 150) { out.push(l); continue; }
+    let cur = "";
+    for (const w of l.split(/\s+/)) {
+      if ((cur + " " + w).trim().length > 140) { out.push(cur.trim()); cur = ""; }
+      cur += " " + w;
+    }
+    if (cur.trim()) out.push(cur.trim());
+  }
+  return [e.title, ...out.slice(0, 18)];
+}
+
+// A quiet hearth crackle, synthesised on the spot: a soft low rumble plus
+// random pops. Nothing is downloaded, so there is nothing to license.
+function makeCrackle() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  const ctx = new Ctx();
+  const secs = 6, rate = ctx.sampleRate, buf = ctx.createBuffer(1, secs * rate, rate);
+  const d = buf.getChannelData(0);
+  let brown = 0;
+  for (let i = 0; i < d.length; i++) {
+    brown = (brown + 0.02 * (Math.random() * 2 - 1)) / 1.02;
+    d[i] = brown * 0.6;
+  }
+  for (let n = 0; n < secs * 9; n++) {
+    const at = Math.floor(Math.random() * (d.length - rate * 0.05));
+    const len = Math.floor(rate * (0.002 + Math.random() * 0.012));
+    const amp = 0.25 + Math.random() * 0.6;
+    for (let i = 0; i < len; i++) d[at + i] += amp * (Math.random() * 2 - 1) * Math.exp(-6 * i / len);
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buf; src.loop = true;
+  const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 2400;
+  const gain = ctx.createGain(); gain.gain.value = 0.07;
+  src.connect(lp); lp.connect(gain); gain.connect(ctx.destination);
+  src.start();
+  return { stop() { try { src.stop(); } catch (_) {} ctx.close(); } };
+}
+
+async function openPlayer(id) {
+  let e;
+  try { e = await api("/api/entries/" + id); } catch (err) { banner(err.message, true); return; }
+  stopPlayer();
+  closeCampfire(false);
+  const voices = e.images.filter(isAudio);
+  const videos = e.images.filter(isVideo);
+  reel = { entry: e, captions: reelCaptions(e), photos: e.images.filter(isPhoto),
+    voice: voices[0] || null, video: videos[0] || null, step: 0, playing: false,
+    crackleOn: false, narrateOn: false, crackle: null, timer: null, media: null, recorder: null, cancelled: false };
+  const dlg = $("#entry-dialog");
+  dlg.classList.add("player-mode");
+  if (!dlg.open) dlg.showModal();
+  renderPlayer();
+  playReel();
+}
+
+function stopPlayer() {
+  const r = reel;
+  if (!r) return;
+  r.cancelled = true;
+  clearTimeout(r.timer);
+  if (r.media) { r.media.pause(); }
+  if (r.crackle) r.crackle.stop();
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  if (r.recorder && r.recorder.active) r.recorder.stop();
+  clearInterval(r.tick);
+  reel = null;
+  $("#entry-dialog").classList.remove("player-mode");
+}
+$("#entry-dialog").addEventListener("close", () => stopPlayer());
+
+function leavePlayer() {
+  const id = reel && reel.entry.id;
+  stopPlayer();
+  if (id) openEntry(id);
+}
+
+function renderPlayer() {
+  const r = reel;
+  if (!r) return;
+  // A family voice is a recording, or a video (which plays with its own sound).
+  const hasVoice = !!(r.voice || r.video);
+  const stage = h("div", { class: "reel-stage" + (r.photos.length || r.video ? "" : " no-photo") });
+  if (r.video && !r.voice) {
+    r.media = r.media || h("video", { src: "/uploads/" + r.video, playsinline: true, preload: "auto" });
+    stage.append(r.media);
+  } else {
+    r.photos.forEach((n, i) => stage.append(h("img", { src: "/uploads/" + n, alt: i ? "" : "Photo from this memory",
+      class: "kb kb-" + (i % 3),
+      style: `animation-duration:${Math.max(18, r.captions.length * CAPTION_MS / 1000)}s;animation-delay:${i * 7}s` })));
+    if (!r.photos.length) stage.append(h("div", { class: "reel-ember", "aria-hidden": "true" }));
+  }
+  const caption = h("p", { class: "reel-caption", "aria-live": "polite" });
+  const dots = h("div", { class: "reel-dots", "aria-hidden": "true" },
+    r.captions.map((_, i) => h("span", { class: i === r.step ? "on" : i < r.step ? "past" : "" })));
+  stage.append(h("div", { class: "reel-shade" }), caption);
+  const toggle = (label, key, note) => {
+    const input = h("input", { type: "checkbox" });
+    input.checked = r[key];
+    input.addEventListener("change", () => setReelOption(key, input.checked));
+    return h("label", { class: "reel-toggle", title: note }, input, " " + label);
+  };
+  const box = $("#entry-detail");
+  box.replaceChildren(h("div", { class: "reel" },
+    h("div", { class: "campfire-top" },
+      h("span", { class: "dim" }, (hasVoice ? "Living memory · " : "Documentary · ") + r.entry.title),
+      h("span", { class: "dim" }, hasVoice ? "Recorded by the family" : "No voice recorded yet")),
+    stage, dots,
+    h("div", { class: "reel-controls" },
+      h("button", { type: "button", class: "primary", onclick: () => (r.playing ? pauseReel() : playReel()) },
+        r.playing ? "Pause" : r.step >= r.captions.length ? "Play again" : "Play"),
+      h("button", { type: "button", class: "ghost", onclick: () => { pauseReel(); r.step = 0; if (r.media) r.media.currentTime = 0; playReel(); } }, "Restart"),
+      toggle("Fire crackle", "crackleOn", "A quiet fireplace sound made by your browser"),
+      !hasVoice && toggle("Archivist reads", "narrateOn", "Your browser's computer voice reads the words. It is not a family member's voice."),
+      h("button", { type: "button", class: "ghost", onclick: leavePlayer }, "Back to the memory")),
+    r.narrateOn && h("p", { class: "dim reel-note" }, "The archivist is your browser's computer voice reading the archive, not a family member."),
+    r.step >= r.captions.length && !hasVoice && lendVoicePanel()));
+  r.captionEl = caption;
+  r.dotsEl = dots;
+  showCaption(false);
+}
+
+function showCaption(animate = true) {
+  const r = reel;
+  if (!r || !r.captionEl) return;
+  const text = r.captions[Math.min(r.step, r.captions.length - 1)];
+  r.captionEl.classList.toggle("title", r.step === 0);
+  if (!animate) { r.captionEl.textContent = text; r.captionEl.classList.add("in"); return; }
+  r.captionEl.classList.remove("in");
+  setTimeout(() => { if (reel === r) { r.captionEl.textContent = text; r.captionEl.classList.add("in"); } }, 350);
+  [...r.dotsEl.children].forEach((d, i) => { d.className = i === r.step ? "on" : i < r.step ? "past" : ""; });
+}
+
+function setReelOption(key, on) {
+  const r = reel;
+  r[key] = on;
+  if (key === "crackleOn") {
+    if (on && !r.crackle) r.crackle = makeCrackle();
+    if (!on && r.crackle) { r.crackle.stop(); r.crackle = null; }
+  }
+  if (key === "narrateOn") {
+    if (!window.speechSynthesis) { r.narrateOn = false; banner("This browser has no built-in voice."); }
+    else if (!on) speechSynthesis.cancel();
+    else if (r.playing) r.utterance = speak(r.captions[r.step]);
+    const note = $(".reel-note");
+    if (r.narrateOn && !note) $(".reel-controls").after(h("p", { class: "dim reel-note" },
+      "The archivist is your browser's computer voice reading the archive, not a family member."));
+    if (!r.narrateOn && note) note.remove();
+  }
+}
+
+function speak(text) {
+  if (!window.speechSynthesis || !text) return null;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.rate = 0.92; u.pitch = 1;
+  speechSynthesis.speak(u);
+  return u;
+}
+
+function playReel() {
+  const r = reel;
+  if (!r) return;
+  if (r.step >= r.captions.length) { r.step = 0; if (r.media) r.media.currentTime = 0; }
+  r.playing = true;
+  $("#entry-detail .reel").classList.remove("paused");
+  if (r.voice && !r.media) r.media = new Audio("/uploads/" + r.voice);
+  if (r.media) r.media.play().catch(() => {});
+  if (r.crackleOn && !r.crackle) r.crackle = makeCrackle();
+  renderPlayerControls();
+  advance(true);
+}
+
+function pauseReel() {
+  const r = reel;
+  if (!r) return;
+  r.playing = false;
+  clearTimeout(r.timer);
+  if (r.media) r.media.pause();
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  const el = $("#entry-detail .reel");
+  if (el) el.classList.add("paused");
+  renderPlayerControls();
+}
+
+function renderPlayerControls() {
+  const btn = $("#entry-detail .reel-controls .primary");
+  if (btn && reel) btn.textContent = reel.playing ? "Pause" : reel.step >= reel.captions.length ? "Play again" : "Play";
+}
+
+function advance(first = false) {
+  const r = reel;
+  if (!r || !r.playing) return;
+  if (!first) r.step++;
+  if (r.step >= r.captions.length) {
+    // A recording keeps playing to its end; the reel just holds its last line.
+    r.playing = false;
+    r.step = r.captions.length;
+    if (r.crackle && !(r.media && !r.media.paused)) { r.crackle.stop(); r.crackle = null; }
+    renderPlayer();
+    return;
+  }
+  showCaption(!first);
+  let wait = CAPTION_MS;
+  // A recorded voice sets the pace: spread the lines across its length.
+  if (r.media && r.media.duration && isFinite(r.media.duration)) wait = Math.max(2500, (r.media.duration * 1000) / r.captions.length);
+  if (r.narrateOn) {
+    const u = speak(r.captions[r.step]);
+    if (u) {
+      const started = Date.now();
+      r.utterance = u;
+      u.onend = () => {
+        if (reel !== r || !r.playing || r.utterance !== u) return; // cancelled or replaced
+        clearTimeout(r.timer);
+        r.timer = setTimeout(advance, Math.max(600, CAPTION_MS - (Date.now() - started)));
+      };
+      r.timer = setTimeout(advance, 30000); // in case the voice never reports its end
+      return;
+    }
+  }
+  r.timer = setTimeout(advance, wait);
+}
+
+// "Lend your voice": read the memory aloud and keep the recording with it.
+function lendVoicePanel() {
+  const r = reel;
+  const who = h("input", { maxlength: 120, placeholder: "Your name (optional)" });
+  const status = h("p", { class: "campfire-note" });
+  const timer = h("span", { class: "mono campfire-time" });
+  const mic = h("button", { type: "button", class: "ember-mic", "aria-label": "Record yourself reading this memory" },
+    h("span", { class: "ember-core", "aria-hidden": "true" }));
+  r.recorder = makeRecorder(async (url) => {
+    if (!reel || reel !== r) return;
+    mic.disabled = true; mic.classList.remove("live"); clearInterval(r.tick); timer.textContent = "";
+    status.textContent = "Saving your voice…";
+    try {
+      const updated = await api(`/api/entries/${r.entry.id}/voice`, { method: "POST", body: { audio: url, read_by: who.value } });
+      if (reel !== r) return;
+      panel.replaceChildren(h("p", { class: "campfire-q small" }, "Your voice is now part of this memory."),
+        h("div", { class: "row center" },
+          h("button", { type: "button", class: "primary", onclick: () => openPlayer(updated.id) }, "Play it with your voice")));
+      loadEntries();
+    } catch (err) { mic.disabled = false; status.textContent = "Your recording wasn't saved: " + err.message; }
+  }, null, (err) => { if (reel === r) { mic.classList.remove("live"); clearInterval(r.tick); status.textContent = "Couldn't use that recording: " + err.message; } });
+  mic.addEventListener("click", async () => {
+    if (r.recorder.active) { r.recorder.stop(); return; }
+    if (r.crackle) { r.crackle.stop(); r.crackle = null; }
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    try {
+      await r.recorder.start();
+      mic.classList.add("live");
+      status.textContent = "Recording. Read the memory aloud, then tap the ember again.";
+      const t0 = Date.now();
+      r.tick = setInterval(() => { timer.textContent = "● " + fmtTime((Date.now() - t0) / 1000); }, 250);
+    } catch (err) { status.textContent = err.message || "Microphone not available."; }
+  });
+  const panel = h("div", { class: "lend-voice" },
+    h("p", { class: "lend-title" }, "No voice recorded for this memory yet. Read it aloud to add your voice to the archive."),
+    h("div", { class: "campfire-mic" }, mic, h("span", { class: "campfire-hint" }, "Tap the ember to lend your voice"), timer),
+    who, status);
+  return panel;
+}
+
 // ------------------------------------------------------------ campfire interview
 // One follow-up question at a time, answered out loud. The answer is written
 // down by Ember and added to the memory; the recording is kept with it.
@@ -610,6 +895,7 @@ async function openCampfire(id) {
   let e;
   try { e = await api("/api/entries/" + id); } catch (err) { banner(err.message, true); return; }
   const dlg = $("#entry-dialog");
+  stopPlayer();
   campfire = { entry: e, index: 0, answered: 0, cancelled: false, recorder: null };
   campfire.recorder = makeRecorder((url) => {
     const c = campfire;

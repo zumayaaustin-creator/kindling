@@ -19,7 +19,7 @@ os.environ.update({"MODEL_API_KEY": "test-key", "EMBER_BASE_URL": MOCK_URL,
                    "KINDLING_DATA_DIR": TMP})
 os.environ.pop("EMBER_BUDGET_USD", None)
 
-from kindling import config, ember, server  # noqa: E402
+from kindling import archive, config, ember, server  # noqa: E402
 
 # 1x1 PNG
 PNG = "data:image/png;base64," + base64.b64encode(bytes.fromhex(
@@ -279,6 +279,24 @@ class AppTest(unittest.TestCase):
             self.call("DELETE", f"/api/entries/{e['id']}")
         finally:
             config.DRY_RUN = old
+
+    def test_09f_lend_your_voice_costs_nothing(self):
+        before_api, before_trace = len(mock_ember.REQUESTS), len(ember.read_trace())
+        e = archive.get_entry(archive.add_entry(
+            structured={"title": "Snickerdoodles, 1976", "kind": "recipe", "summary": "A recipe card."},
+            original_text="Cream the butter and sugar.", told_by="", images=[]))
+        status, v = self.call("POST", f"/api/entries/{e['id']}/voice", {"audio": WAV, "read_by": "Cousin Mia"})
+        self.assertEqual(status, 200, v)
+        self.assertTrue(any(n.endswith(".wav") for n in v["images"]))
+        self.assertIn("[Read aloud by Cousin Mia.]", v["original_text"])
+        self.assertTrue((Path(TMP) / "uploads" / v["images"][-1]).exists())
+        # No Ember call, nothing in the trace.
+        self.assertEqual(len(mock_ember.REQUESTS), before_api)
+        self.assertEqual(len(ember.read_trace()), before_trace)
+        self.assertEqual(self.call("POST", f"/api/entries/{e['id']}/voice", {})[0], 400)
+        self.assertEqual(self.call("POST", f"/api/entries/{e['id']}/voice", {"audio": "data:text/plain;base64,aGk="})[0], 400)
+        self.assertEqual(self.call("POST", "/api/entries/999999/voice", {"audio": WAV})[0], 404)
+        self.call("DELETE", f"/api/entries/{e['id']}")
 
     def test_10_static_and_delete(self):
         with urllib.request.urlopen(self.base + "/") as r:

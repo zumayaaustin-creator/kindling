@@ -177,6 +177,18 @@ class Handler(BaseHTTPRequestHandler):
                 if not answer:
                     answer = "[No words could be made out. The recording is kept with this memory.]"
                 return self._json(archive.append_answer(entry_id, question, answer, media))
+            m = re.fullmatch(r"/api/entries/(\d+)/voice", url.path)
+            if m:
+                # "Lend your voice": a family member reads a memory aloud. The words are
+                # already in the archive, so this is stored as-is with no Ember call.
+                entry_id = int(m.group(1))
+                if not archive.get_entry(entry_id):
+                    return self._error(404, "No such entry")
+                clip = str(body.get("audio") or "")
+                if not clip:
+                    return self._error(400, "Send the recording.")
+                name = save_media(clip, "audio/")
+                return self._json(archive.attach_voice(entry_id, name, str(body.get("read_by") or "")))
             if url.path == "/api/transcribe":
                 clip = str(body.get("audio") or "")
                 m = DATA_URL.match(clip)

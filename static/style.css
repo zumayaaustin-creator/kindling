@@ -282,3 +282,39 @@ svg.graph text.rel { fill: var(--dim); font-size: 11px; }
 .legend-item { display: inline-flex; align-items: center; gap: .35rem; }
 .swatch { width: 10px; height: 10px; border-radius: 50%; background: var(--k); }
 .swatch.person { background: var(--surface-2); border: 2px solid var(--ember); }
+
+/* ---- living memory player ---- */
+.play-memory { display: inline-flex; align-items: center; gap: .5rem; margin: .2rem 0 .6rem; }
+.play-memory .play-icon { width: 18px; height: 18px; background: #1a0c03; }
+.play-memory .play-icon::before { left: 6px; top: 4px; border-width: 5px 0 5px 8px; border-color: transparent transparent transparent var(--ember); }
+dialog.player-mode { background: #070504; width: min(980px, 96vw); }
+.reel { display: flex; flex-direction: column; gap: .8rem; }
+.reel-stage { position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--radius); background: #000; }
+.reel-stage.no-photo { background: radial-gradient(ellipse at 50% 90%, rgba(194,65,12,.55), #0d0a08 70%); }
+.reel-stage img, .reel-stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.reel-stage img + img { opacity: 0; }
+.kb { animation: kb-0 22s ease-in-out infinite alternate; transform-origin: 40% 40%; filter: sepia(.15) brightness(.9); }
+.kb-1 { animation-name: kb-1; } .kb-2 { animation-name: kb-2; }
+@keyframes kb-0 { from { transform: scale(1.05) translate(0, 0); opacity: 1; } to { transform: scale(1.3) translate(-6%, -4%); opacity: 1; } }
+@keyframes kb-1 { from { transform: scale(1.3) translate(5%, -3%); opacity: 1; } to { transform: scale(1.08) translate(-2%, 3%); opacity: 1; } }
+@keyframes kb-2 { from { transform: scale(1.1) translate(-4%, 4%); opacity: 1; } to { transform: scale(1.28) translate(4%, -2%); opacity: 1; } }
+.reel.paused .kb, .reel.paused .reel-ember { animation-play-state: paused; }
+.reel-ember { position: absolute; left: 50%; top: 42%; width: 90px; height: 90px; transform: translate(-50%, -50%); border-radius: 50%;
+  background: radial-gradient(circle, var(--ember-hot), var(--coal) 65%, transparent 70%); animation: flicker 2.2s infinite; }
+.reel-shade { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 45%, rgba(7,5,4,.92) 100%); pointer-events: none; }
+.reel-caption { position: absolute; left: 6%; right: 6%; bottom: 7%; margin: 0; text-align: center;
+  font-family: Georgia, "Times New Roman", serif; font-size: clamp(1.05rem, 2.6vw, 1.55rem); line-height: 1.4; color: #ffe9d2;
+  text-shadow: 0 2px 12px #000; opacity: 0; transition: opacity .35s ease; white-space: pre-wrap; }
+.reel-caption.in { opacity: 1; }
+.reel-caption.title { font-size: clamp(1.4rem, 3.6vw, 2.2rem); color: var(--ember-hot); }
+.reel-dots { display: flex; gap: 6px; justify-content: center; }
+.reel-dots span { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.reel-dots span.past { background: var(--coal); } .reel-dots span.on { background: var(--ember-hot); }
+.reel-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; justify-content: center; }
+.reel-toggle { display: inline-flex; align-items: center; gap: .3rem; color: var(--dim); cursor: pointer; font-size: .92rem; }
+.reel-note { text-align: center; margin: 0; font-size: .85rem; }
+.lend-voice { border-top: 1px solid var(--line); padding-top: 1rem; display: flex; flex-direction: column; align-items: center; gap: .7rem; }
+.lend-title { font-family: Georgia, "Times New Roman", serif; font-size: 1.25rem; color: #ffe2c4; text-align: center; max-width: 34ch; margin: 0; }
+.lend-voice input { max-width: 18rem; }
+.campfire-q.small { font-size: 1.4rem; }
+@media (prefers-reduced-motion: reduce) { .kb, .reel-ember { animation: none; } .reel-caption { transition: none; } }

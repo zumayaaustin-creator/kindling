@@ -10,6 +10,7 @@ Kindling is a small web app where a family adds that knowledge in whatever form 
 - **Ember files it.** One Ember call reads the words, looks at the photos, listens to the recordings and watches the videos, then returns a structured record: title, kind, summary, era, people (with family relations), places, tags, a verbatim transcription of handwriting and speech, and **three follow-up questions to ask the storyteller next**, so the archive grows richer each visit. The original photos, recordings and videos stay attached.
 - **Continue the story.** Open a memory and press **Continue the story** for a campfire-style interview: one follow-up question at a time in large type, a glowing ember to tap and answer out loud (or type). Ember writes the answer down and adds it to the memory, with the recording kept beside it.
 - **See the archive three ways.** **Cards** show each memory's photo and a play button for its recording. **Timeline** lays memories out by decade. **Connections** draws the family as a graph: tap a person and every memory tied to them lights up.
+- **Play a memory.** **Play this memory** turns it into a short reel: the photo drifts slowly (a Ken Burns pan), the words fade in a line at a time, and the family's own recording plays underneath. A memory with no recording plays as a silent documentary, with an optional quiet fire crackle made by the browser and an optional **Archivist reads** narrator (the browser's built-in computer voice, clearly labelled as not a family member). Kindling never imitates a relative's voice. At the end of a silent reel, **lend your voice**: read the memory aloud and the recording is kept with it. None of this calls Ember.
 - **The originals stay in view.** A memory's detail page puts the original photo next to Ember's transcription (the Artifact Lens), so you can check the handwriting against the reading.
 - **Browse by person.** Everyone Ember finds named becomes a person page, linked to every memory that mentions them.
 - **Ask the family, out loud or typed.** "How did Grandma make her tamales?" Press Speak to ask by voice; Ember transcribes the question first. Ember runs as a small tool-calling agent over the archive (search, read an entry, list people), answers only from what the family recorded, and cites each fact back to its entry like `[#12]`. Under the answer, each cited memory shows up as evidence with its photo or a playable clip. If the archive doesn't say, it says so and suggests who to ask.
@@ -150,6 +151,7 @@ Dry run lets you check that everything works before spending any credits. Kindli
    - **Saved and searchable:** type a few words with a name (for example, "Grandma Rosa made bread every Sunday"), press **Save to the archive**, then search for one of the words on the **Archive** tab. Open the memory: the photo, recording and video should all be there.
    - **Output renders:** the saved memory shows a title, people, tags and three follow-up questions, all marked [Dry run]. On **Ask the family**, ask about it; the placeholder answer should link back to the memory, with the memory's photo or clip under it.
    - **Archive views:** on **Archive**, cards show the photo and a play button. Switch to **Timeline** and **Connections**; in Connections, pick a person and their memories light up.
+   - **Player:** open a memory and press **Play this memory**. Try **Fire crackle** and **Archivist reads**. On a memory with no recording, the end of the reel asks you to lend your voice: record a few seconds and it plays back with your voice next time.
    - **Campfire:** open a memory, press **Continue the story**, tap the ember, say a sentence and tap it again. The placeholder answer is added to the memory and the next question appears.
    - **Spend:** the meter in the header still reads $0.0000.
 4. When it all works, remove the `KINDLING_DRY_RUN` line (or set it to `0`), restart, and Ember takes over.
@@ -190,6 +192,7 @@ Browser (static/)            Kindling server (kindling/)               Meta Mode
                                     1. FTS search runs first (free), top hits go in the prompt
                                     2. Ember may call tools: search_archive, read_entry, list_people
                                     3. up to 4 tool rounds, then a cited answer
+ Lend your voice ─POST /api/entries/<id>/voice──> archive.attach_voice (no Ember call)
  Campfire answer ─POST /api/entries/<id>/answer─> agents.transcribe_answer (one minimal call)
                                     archive.append_answer adds "Q: … A: …" to the memory
                                   every call → ember.chat → data/trace.jsonl (+ optional spending cap)
