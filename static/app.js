@@ -324,13 +324,54 @@ async function loadEntries() {
   } catch (e) { banner(e.message, true); }
 }
 
+// Media helpers shared by cards, the detail view and answers.
+const isPhoto = (n) => /\.(jpe?g|png|webp)$/.test(n);
+const isAudio = (n) => /\.(wav|mp3)$/.test(n);
+const isVideo = (n) => /\.mp4$/.test(n);
+const firstOf = (names, test) => (names || []).find(test);
+
+// One shared player, so starting a voice stops the one before it.
+const player = new Audio();
+let playingBtn = null;
+player.addEventListener("ended", () => setPlaying(null));
+function setPlaying(btn) {
+  if (playingBtn) { playingBtn.classList.remove("playing"); playingBtn.setAttribute("aria-label", "Play recording"); }
+  playingBtn = btn;
+  if (btn) { btn.classList.add("playing"); btn.setAttribute("aria-label", "Pause recording"); }
+}
+function playButton(name, label = "") {
+  const btn = h("button", { type: "button", class: "play", "aria-label": "Play recording", title: "Play the recording" },
+    h("span", { class: "play-icon", "aria-hidden": "true" }), label && h("span", {}, label));
+  btn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const src = "/uploads/" + name;
+    if (playingBtn === btn && !player.paused) { player.pause(); setPlaying(null); return; }
+    if (!player.src.endsWith(src)) player.src = src;
+    player.play().then(() => setPlaying(btn)).catch(() => banner("Couldn't play that recording.", true));
+  });
+  return btn;
+}
+
+function cardHeader(e) {
+  const photo = firstOf(e.images, isPhoto);
+  const video = !photo && firstOf(e.images, isVideo);
+  const voice = firstOf(e.images, isAudio);
+  if (!photo && !video && !voice) return null;
+  return h("div", { class: "card-media" + (photo || video ? "" : " no-visual") },
+    photo && h("img", { src: "/uploads/" + photo, alt: "", loading: "lazy" }),
+    video && h("video", { src: "/uploads/" + video + "#t=0.5", muted: true, preload: "metadata", playsinline: true }),
+    voice && playButton(voice));
+}
+
 function card(e) {
   return h("article", { class: "card", tabindex: "0", onclick: () => openEntry(e.id),
     onkeydown: (ev) => { if (ev.key === "Enter") openEntry(e.id); } },
-    h("span", { class: "kind" }, e.kind + (e.era ? " · " + e.era : "")),
-    h("h3", {}, e.title),
-    h("p", { class: "snip" }, e.snippet || e.summary),
-    h("div", { class: "chips" }, e.people.slice(0, 5).map((p) => h("span", { class: "chip" }, p.name))));
+    cardHeader(e),
+    h("div", { class: "card-body" },
+      h("span", { class: "kind" }, e.kind + (e.era ? " · " + e.era : "")),
+      h("h3", {}, e.title),
+      h("p", { class: "snip" }, e.snippet || e.summary),
+      h("div", { class: "chips" }, e.people.slice(0, 5).map((p) => h("span", { class: "chip" }, p.name)))));
 }
 
 async function openEntry(id) {
@@ -362,13 +403,34 @@ function entryDetail(e, inDialog = false) {
     e.people.length && h("div", { class: "chips" }, e.people.map((p) =>
       h("span", { class: "chip person", title: p.role, onclick: () => { $("#entry-dialog").close(); filterPerson(p); } },
         p.name + (p.relation ? " · " + p.relation : "")))),
-    e.images.length && h("div", { class: "imgs" }, e.images.map(mediaEl)),
+    artifactLens(e),
     e.original_text && h("div", {}, h("h4", {}, "In their words"), h("div", { class: "body" }, e.original_text)),
-    e.transcription && h("div", {}, h("h4", {}, "Transcribed by Ember"), h("div", { class: "body" }, e.transcription)),
     e.follow_up_questions && e.follow_up_questions.length && h("div", { class: "followups" },
       h("b", {}, "Ask " + (e.told_by || "them") + " next"),
       h("ul", {}, e.follow_up_questions.map((q) => h("li", {}, q)))),
     e.tags.length && h("div", { class: "chips" }, e.tags.map((t) => h("span", { class: "chip" }, "#" + t))));
+}
+
+// Artifact Lens: the original photos beside what Ember read from them, so the
+// handwriting and the transcription can be compared at a glance.
+function artifactLens(e) {
+  const photos = e.images.filter(isPhoto);
+  const voices = e.images.filter(isAudio);
+  const videos = e.images.filter(isVideo);
+  const text = e.transcription && h("div", { class: "lens-text" },
+    h("h4", {}, "Transcribed by Ember"), h("div", { class: "body" }, e.transcription));
+  const recordings = (voices.length || videos.length) && h("div", { class: "lens-recordings" },
+    voices.map((n, i) => h("div", { class: "media-item" }, playButton(n, "Recording " + (i + 1)),
+      h("audio", { controls: true, src: "/uploads/" + n, preload: "none" }))),
+    videos.map((n) => h("video", { controls: true, src: "/uploads/" + n, preload: "metadata" })));
+  if (!photos.length) return h("div", {}, recordings, text);
+  return h("div", { class: "lens" + (text ? "" : " lens-solo") },
+    h("div", { class: "lens-originals" },
+      h("h4", {}, photos.length > 1 ? "The originals" : "The original"),
+      photos.map((n) => h("a", { href: "/uploads/" + n, target: "_blank", rel: "noopener", title: "Open full size" },
+        h("img", { src: "/uploads/" + n, alt: "Original photo" })))),
+    text,
+    recordings && h("div", { class: "lens-wide" }, recordings));
 }
 
 function mediaEl(name) {
@@ -404,8 +466,9 @@ $("#ask-form").addEventListener("submit", async (e) => {
   try {
     const r = await api("/api/ask", { method: "POST", body: { question } });
     block.replaceChildren(h("div", { class: "q" }, question), h("div", { class: "a" }, withCitations(r.answer)),
-      r.sources.length && h("div", { class: "chips", style: "margin-top:.6rem" }, "Sources: ",
-        r.sources.map((s) => h("span", { class: "chip person", onclick: () => openEntry(s.id) }, "#" + s.id + " " + s.title))),
+      r.sources.length && h("div", { class: "evidence" },
+        h("span", { class: "evidence-label" }, "From the family's own records"),
+        h("div", { class: "evidence-row" }, r.sources.map(evidenceChip))),
       h("div", { class: "steps" }, r.steps.map((s) => `${s.auto ? "auto" : "tool"}: ${s.tool}(${JSON.stringify(s.args)}) → ${s.found}`).join("\n")));
   } catch (err) {
     block.replaceChildren(h("div", { class: "q" }, question), h("div", { class: "a dim" }, err.message));
@@ -437,6 +500,19 @@ $("#ask-mic").addEventListener("click", async (e) => {
   try { await askRecorder.start(); btn.textContent = "Stop"; btn.classList.add("recording"); banner(""); }
   catch (err) { banner(err.message || "Microphone not available.", true); }
 });
+
+// Evidence chip: the cited memory's photo or voice, right under the answer.
+function evidenceChip(s) {
+  const photo = firstOf(s.images, isPhoto);
+  const voice = firstOf(s.images, isAudio);
+  return h("div", { class: "evidence-chip", tabindex: "0", title: "Open #" + s.id,
+    onclick: () => openEntry(s.id), onkeydown: (ev) => { if (ev.key === "Enter") openEntry(s.id); } },
+    photo ? h("img", { src: "/uploads/" + photo, alt: "" }) : h("span", { class: "evidence-icon", "aria-hidden": "true" }, "#" + s.id),
+    h("span", { class: "evidence-text" },
+      h("b", {}, s.title),
+      h("span", { class: "dim" }, s.kind + (s.era ? " · " + s.era : "") + " · #" + s.id)),
+    voice && playButton(voice));
+}
 
 function withCitations(text) {
   const frag = document.createDocumentFragment();

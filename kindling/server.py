@@ -118,7 +118,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "kinds": archive.KINDS})
             if url.path == "/api/entries":
                 pid = int(q["person"]) if q.get("person", "").isdigit() else None
-                return self._json(archive.search(q.get("q", ""), q.get("kind", ""), pid))
+                limit = min(int(q["limit"]), 1000) if q.get("limit", "").isdigit() else 50
+                return self._json(archive.search(q.get("q", ""), q.get("kind", ""), pid, limit=limit))
             m = re.fullmatch(r"/api/entries/(\d+)", url.path)
             if m:
                 e = archive.get_entry(int(m.group(1)))
@@ -161,6 +162,21 @@ class Handler(BaseHTTPRequestHandler):
                 entry_id = archive.add_entry(structured=structured, original_text=text,
                                              told_by=told_by, images=names)
                 return self._json(archive.get_entry(entry_id), 201)
+            m = re.fullmatch(r"/api/entries/(\d+)/answer", url.path)
+            if m:
+                entry_id = int(m.group(1))
+                if not archive.get_entry(entry_id):
+                    return self._error(404, "No such entry")
+                question = str(body.get("question") or "").strip()[:500]
+                typed = str(body.get("text") or "").strip()[:20000]
+                clip = str(body.get("audio") or "")
+                if not question or not (typed or clip):
+                    return self._error(400, "Send the question and a recorded or typed answer.")
+                media = [save_media(clip, "audio/")] if clip else []
+                answer = typed or agents.transcribe_answer(clip, question)
+                if not answer:
+                    answer = "[No words could be made out. The recording is kept with this memory.]"
+                return self._json(archive.append_answer(entry_id, question, answer, media))
             if url.path == "/api/transcribe":
                 clip = str(body.get("audio") or "")
                 m = DATA_URL.match(clip)

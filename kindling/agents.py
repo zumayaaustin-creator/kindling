@@ -127,6 +127,20 @@ def transcribe_question(audio_data_url: str) -> str:
     return (msg.get("content") or "").strip().strip('"')
 
 
+def transcribe_answer(audio_data_url: str, question: str) -> str:
+    """Write down a recorded answer to a Campfire Interview question."""
+    messages = [
+        {"role": "system", "content": "A family member is answering an interview question about their "
+                                      "family's history. Transcribe their spoken answer verbatim. Reply with only "
+                                      "the words spoken; mark unclear words as [inaudible]. If there is no "
+                                      "audible speech, reply with an empty string."},
+        {"role": "user", "content": [{"type": "text", "text": f"The question was: {question}"},
+                                     audio_part(audio_data_url)]},
+    ]
+    msg = ember.chat(messages, purpose="interview_answer", effort="minimal")
+    return (msg.get("content") or "").strip().strip('"')
+
+
 # ---------------------------------------------------------------- ask
 
 TOOLS = [
@@ -216,6 +230,7 @@ def ask(question: str) -> dict:
     sources = [e for e in (archive.get_entry(i) for i in cited) if e]
     return {
         "answer": answer or "I couldn't find an answer in the archive.",
-        "sources": [{"id": e["id"], "title": e["title"], "kind": e["kind"]} for e in sources],
+        "sources": [{"id": e["id"], "title": e["title"], "kind": e["kind"], "era": e["era"],
+                     "images": e["images"]} for e in sources],
         "steps": steps,
     }

@@ -110,6 +110,8 @@ def respond(messages: list[dict], purpose: str, tools: list[dict] | None,
     """Return an assistant message shaped like Ember's, without any network call."""
     if purpose.startswith("structure_entry"):
         return {"role": "assistant", "content": _structure(messages)}
+    if purpose == "interview_answer":
+        return {"role": "assistant", "content": "[Dry run] Your recorded answer would be written down here."}
     if purpose == "transcribe_question":
         return {"role": "assistant", "content": "[Dry run] Your spoken question would appear here"}
     if purpose == "ask":

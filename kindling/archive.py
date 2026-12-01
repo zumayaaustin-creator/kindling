@@ -175,6 +175,24 @@ def _entry_dict(row: sqlite3.Row, full: bool = True) -> dict:
 
 
 @_locked
+def append_answer(entry_id: int, question: str, answer: str, media: list[str]) -> dict | None:
+    """Add a Campfire Interview answer to a memory and retire the question."""
+    c = conn()
+    row = c.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
+    if not row:
+        return None
+    block = f"Q: {question.strip()}\nA: {answer.strip()}"
+    text = (row["original_text"].rstrip() + "\n\n" + block).strip()
+    follow = [q for q in json.loads(row["follow_up"]) if q.strip() != question.strip()]
+    files = json.loads(row["images"]) + [m for m in media if m]
+    c.execute("UPDATE entries SET original_text = ?, follow_up = ?, images = ? WHERE id = ?",
+              (text, json.dumps(follow), json.dumps(files), entry_id))
+    _fts_row(entry_id)
+    c.commit()
+    return _entry_dict(c.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone())
+
+
+@_locked
 def get_entry(entry_id: int) -> dict | None:
     row = conn().execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
     return _entry_dict(row) if row else None

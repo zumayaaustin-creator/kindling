@@ -152,3 +152,54 @@ button.recording { border-color: var(--bad); color: var(--bad); }
 .dryrun { max-width: 1040px; margin: 1rem auto 0; padding: .7rem 1rem; border: 1px solid var(--ember-hot);
   background: repeating-linear-gradient(135deg, var(--surface), var(--surface) 12px, var(--surface-2) 12px, var(--surface-2) 24px); }
 .dryrun b { color: var(--ember-hot); }
+
+/* ---- cards with artifacts ---- */
+.card { padding: 0; overflow: hidden; }
+.card-body { padding: .8rem 1rem .9rem; display: flex; flex-direction: column; gap: .35rem; }
+.card-media { position: relative; height: 140px; background: var(--surface-2); }
+.card-media.no-visual { height: 56px; background: linear-gradient(90deg, var(--surface-2), var(--surface)); }
+.card-media img, .card-media video { width: 100%; height: 100%; object-fit: cover; display: block;
+  filter: saturate(.85) brightness(.72); transition: filter .2s; }
+.card:hover .card-media img, .card:hover .card-media video { filter: saturate(1) brightness(.9); }
+.card-media::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(13,10,8,0) 35%, var(--surface) 100%); }
+.card-media .play { position: absolute; right: .6rem; bottom: .6rem; z-index: 1; }
+
+.play { display: inline-flex; align-items: center; gap: .45rem; padding: .35rem .7rem .35rem .45rem;
+  border-radius: 999px; background: rgba(13,10,8,.75); border: 1px solid var(--ember); color: var(--text); font-size: .85rem; }
+.play-icon { width: 22px; height: 22px; border-radius: 50%; background: var(--ember); position: relative; flex: none; }
+.play-icon::before { content: ""; position: absolute; left: 8px; top: 6px; border-style: solid;
+  border-width: 5px 0 5px 8px; border-color: transparent transparent transparent #1a0c03; }
+.play.playing .play-icon { animation: glow 1.2s infinite ease-in-out; }
+.play.playing .play-icon::before { left: 7px; top: 6px; width: 3px; height: 10px; border: 0;
+  background: #1a0c03; box-shadow: 5px 0 0 #1a0c03; }
+@keyframes glow { 50% { box-shadow: 0 0 0 6px rgba(255,138,61,.25); } }
+
+/* ---- artifact lens ---- */
+.lens { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; margin: 1rem 0;
+  border: 1px solid var(--line); border-radius: var(--radius); padding: .9rem; background: var(--surface); }
+.lens.lens-solo { grid-template-columns: 1fr; }
+.lens h4 { margin: 0 0 .5rem; color: var(--ember-hot); font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; }
+.lens-originals { display: flex; flex-direction: column; gap: .5rem; }
+.lens-originals img { width: 100%; max-height: 520px; object-fit: contain; background: #000;
+  border: 1px solid var(--line); border-radius: var(--radius); }
+.lens-text .body { max-height: 520px; overflow: auto; font-family: Georgia, "Times New Roman", serif; font-size: 1.02rem; }
+.lens-wide { grid-column: 1 / -1; }
+.lens-recordings { display: flex; flex-direction: column; gap: .5rem; margin: .6rem 0; }
+.lens-recordings video { max-width: 100%; max-height: 360px; border: 1px solid var(--line); }
+@media (max-width: 640px) { .lens { grid-template-columns: 1fr; } }
+
+/* ---- evidence chips ---- */
+.evidence { margin-top: .8rem; }
+.evidence-label { font-size: .75rem; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); }
+.evidence-row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .4rem; }
+.evidence-chip { display: flex; align-items: center; gap: .6rem; padding: .35rem .6rem .35rem .35rem; max-width: 100%;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
+.evidence-chip:hover { border-color: var(--ember); }
+.evidence-chip img, .evidence-icon { width: 52px; height: 52px; object-fit: cover; border-radius: var(--radius); flex: none;
+  filter: brightness(.9); }
+.evidence-icon { display: grid; place-items: center; background: var(--surface); color: var(--ember-hot);
+  font-family: var(--mono); font-size: .8rem; }
+.evidence-text { display: flex; flex-direction: column; min-width: 0; font-size: .88rem; }
+.evidence-text b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+.evidence-chip .play { padding: .2rem; }

@@ -240,6 +240,46 @@ class AppTest(unittest.TestCase):
         finally:
             config.DRY_RUN = old
 
+    def test_09e_campfire_answer_and_evidence_dry_run(self):
+        old = config.DRY_RUN
+        config.DRY_RUN = True
+        try:
+            before_api = len(mock_ember.REQUESTS)
+            _, e = self.call("POST", "/api/entries", {
+                "told_by": "Aunt Rosa", "images": [PNG],
+                "text": "In 1968 Grandpa Teo built the pecan smoker behind the barn."})
+            q = e["follow_up_questions"][0]
+            # Recorded answer: kept as media, transcribed (placeholder), question retired.
+            status, a = self.call("POST", f"/api/entries/{e['id']}/answer", {"question": q, "audio": WAV})
+            self.assertEqual(status, 200, a)
+            self.assertIn("Q: " + q, a["original_text"])
+            self.assertIn("[Dry run]", a["original_text"])
+            self.assertNotIn(q, a["follow_up_questions"])
+            self.assertTrue(any(n.endswith(".wav") for n in a["images"]))
+            # Typed answer needs no transcription and is searchable right away.
+            q2 = a["follow_up_questions"][0]
+            _, b = self.call("POST", f"/api/entries/{e['id']}/answer",
+                             {"question": q2, "text": "He used green oak from the creek."})
+            self.assertIn("A: He used green oak from the creek.", b["original_text"])
+            _, hits = self.call("GET", "/api/entries?q=creek")
+            self.assertIn(e["id"], [h["id"] for h in hits])
+            # Validation and unknown entries.
+            self.assertEqual(self.call("POST", f"/api/entries/{e['id']}/answer", {"question": q2})[0], 400)
+            self.assertEqual(self.call("POST", "/api/entries/999999/answer", {"question": "x", "text": "y"})[0], 404)
+            # Evidence chips get each cited memory's media.
+            _, r = self.call("POST", "/api/ask", {"question": "pecan smoker"})
+            src = [x for x in r["sources"] if x["id"] == e["id"]][0]
+            self.assertTrue(any(n.endswith(".png") for n in src["images"]))
+            self.assertIn("era", src)
+            # The whole archive can be loaded for the timeline and graph.
+            status, all_ = self.call("GET", "/api/entries?limit=500")
+            self.assertEqual(status, 200)
+            self.assertIn(e["id"], [x["id"] for x in all_])
+            self.assertEqual(len(mock_ember.REQUESTS), before_api)
+            self.call("DELETE", f"/api/entries/{e['id']}")
+        finally:
+            config.DRY_RUN = old
+
     def test_10_static_and_delete(self):
         with urllib.request.urlopen(self.base + "/") as r:
             self.assertIn(b"Kindling", r.read())
