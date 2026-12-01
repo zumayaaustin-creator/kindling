@@ -307,8 +307,19 @@ let searchTimer;
 $("#search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadEntries, 200); });
 $("#kind-filter").addEventListener("change", loadEntries);
 
+let archiveView = "cards";
+document.querySelectorAll("#view-switch button").forEach((b) => b.addEventListener("click", () => {
+  archiveView = b.dataset.view;
+  document.querySelectorAll("#view-switch button").forEach((x) => {
+    x.classList.toggle("active", x === b); x.setAttribute("aria-pressed", String(x === b));
+  });
+  loadEntries();
+}));
+
 async function loadEntries() {
   const params = new URLSearchParams({ q: $("#search").value, kind: $("#kind-filter").value });
+  // The timeline and the graph show the whole archive, not just the latest 50.
+  if (archiveView !== "cards") params.set("limit", "1000");
   if (personFilter) params.set("person", personFilter.id);
   $("#person-filter").replaceChildren(...(personFilter ? [
     "Showing memories about ", h("b", {}, personFilter.name), " · ",
@@ -322,8 +333,154 @@ async function loadEntries() {
         ? "Nothing matches yet." : "The archive is empty. Add the first memory."));
       return;
     }
-    grid.replaceChildren(...list.map(card));
+    grid.classList.toggle("grid", archiveView === "cards");
+    if (archiveView === "timeline") grid.replaceChildren(timeline(list));
+    else if (archiveView === "graph") grid.replaceChildren(...connections(list));
+    else grid.replaceChildren(...list.map(card));
   } catch (e) { banner(e.message, true); }
+}
+
+// ------------------------------------------------------------ timeline
+// Memories grouped by decade, oldest first. The era is whatever Ember read
+// from the memory ("1970s", "1962", "around 1940-1950"); no era means Undated.
+function eraYear(era) {
+  const m = String(era || "").match(/\b(1[5-9]\d\d|20\d\d)/);
+  return m ? Number(m[1]) : null;
+}
+
+function timeline(list) {
+  const groups = new Map();
+  for (const e of list) {
+    const y = eraYear(e.era);
+    const key = y == null ? "Undated" : Math.floor(y / 10) * 10 + "s";
+    if (!groups.has(key)) groups.set(key, { year: y == null ? Infinity : Math.floor(y / 10) * 10, items: [] });
+    groups.get(key).items.push(e);
+  }
+  const ordered = [...groups.entries()].sort((a, b) => a[1].year - b[1].year);
+  return h("div", { class: "timeline" }, ordered.map(([label, g]) => h("section", { class: "era-group" },
+    h("h3", { class: "era-label" }, label),
+    h("div", { class: "era-items" }, g.items
+      .sort((a, b) => (eraYear(a.era) ?? 0) - (eraYear(b.era) ?? 0) || a.id - b.id)
+      .map(timelineItem)))));
+}
+
+function timelineItem(e) {
+  const photo = firstOf(e.images, isPhoto);
+  const voice = firstOf(e.images, isAudio);
+  return h("article", { class: "tl-item", tabindex: "0", onclick: () => openEntry(e.id),
+    onkeydown: (ev) => { if (ev.key === "Enter") openEntry(e.id); } },
+    h("span", { class: "tl-dot kind-" + e.kind, "aria-hidden": "true" }),
+    photo ? h("img", { class: "tl-thumb", src: "/uploads/" + photo, alt: "", loading: "lazy" }) : null,
+    h("div", { class: "tl-text" },
+      h("span", { class: "kind" }, e.kind + (e.era ? " · " + e.era : "")),
+      h("b", {}, e.title),
+      e.people.length > 0 && h("span", { class: "dim" }, e.people.slice(0, 4).map((p) => p.name).join(", "))),
+    voice && playButton(voice));
+}
+
+// ------------------------------------------------------------ connections
+// People on the outer ring, memories on the inner ring, a line for every
+// person a memory names. Click a person to light up everything tied to them.
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svg(tag, attrs = {}, ...kids) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, v);
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+
+function connections(list) {
+  const W = 860, H = 640, cx = W / 2, cy = H / 2;
+  const mems = list.slice().sort((a, b) => a.kind.localeCompare(b.kind) || a.id - b.id);
+  const rMem = Math.min(190, 70 + mems.length * 6), rPeople = rMem + 110;
+  const memPos = new Map();
+  mems.forEach((e, i) => {
+    const a = (i / mems.length) * 2 * Math.PI - Math.PI / 2;
+    memPos.set(e.id, { a, x: cx + rMem * Math.cos(a), y: cy + rMem * Math.sin(a) });
+  });
+  const people = new Map();
+  for (const e of mems) for (const p of e.people) {
+    if (!people.has(p.id)) people.set(p.id, { ...p, mems: [] });
+    people.get(p.id).mems.push(e.id);
+  }
+  // Place each person near their memories (circular mean), then space them out evenly.
+  const ring = [...people.values()].map((p) => {
+    let sx = 0, sy = 0;
+    for (const id of p.mems) { sx += Math.cos(memPos.get(id).a); sy += Math.sin(memPos.get(id).a); }
+    return { p, a: Math.atan2(sy, sx) };
+  }).sort((u, v) => u.a - v.a);
+  const offset = ring.length ? ring[0].a : 0;
+  ring.forEach((r, i) => {
+    const a = ring.length > 1 ? offset + (i / ring.length) * 2 * Math.PI : r.a;
+    Object.assign(r.p, { a, x: cx + rPeople * Math.cos(a), y: cy + rPeople * Math.sin(a) });
+  });
+
+  const note = h("p", { id: "graph-note", class: "dim graph-note" },
+    people.size ? "Pick someone to light up every memory tied to them. Pick a memory to open it."
+      : "No people are named in these memories yet.");
+  const edges = svg("g", { class: "edges" });
+  const nodes = svg("g", { class: "nodes" });
+  const edgeEls = [];
+  for (const p of people.values()) for (const id of p.mems) {
+    const m = memPos.get(id);
+    const line = svg("line", { class: "edge", x1: p.x.toFixed(1), y1: p.y.toFixed(1), x2: m.x.toFixed(1), y2: m.y.toFixed(1) });
+    line.dataset.person = p.id; line.dataset.memory = id;
+    edges.append(line); edgeEls.push(line);
+  }
+  const memEls = new Map();
+  for (const e of mems) {
+    const m = memPos.get(e.id);
+    const g = svg("g", { class: "node memory kind-" + e.kind, tabindex: "0", role: "button",
+      transform: `translate(${m.x.toFixed(1)} ${m.y.toFixed(1)})`, "aria-label": e.title },
+      svg("title", {}, e.title + (e.era ? " (" + e.era + ")" : "")),
+      svg("circle", { r: 9 }));
+    g.addEventListener("click", () => openEntry(e.id));
+    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter") openEntry(e.id); });
+    nodes.append(g); memEls.set(e.id, g);
+  }
+  let selected = null;
+  const select = (p) => {
+    selected = selected === p ? null : p;
+    const ids = new Set(selected ? selected.mems : []);
+    for (const [id, g] of memEls) {
+      g.classList.toggle("lit", !!selected && ids.has(id));
+      g.classList.toggle("dimmed", !!selected && !ids.has(id));
+    }
+    for (const line of edgeEls) {
+      const on = !!selected && Number(line.dataset.person) === selected.id;
+      line.classList.toggle("lit", on);
+      line.classList.toggle("dimmed", !!selected && !on);
+    }
+    for (const [pid, g] of personEls) {
+      g.classList.toggle("lit", !!selected && pid === selected.id);
+      g.classList.toggle("dimmed", !!selected && pid !== selected.id);
+    }
+    note.replaceChildren(...(selected ? [
+      h("b", {}, selected.name), ` · ${selected.mems.length} memor${selected.mems.length === 1 ? "y" : "ies"}. `,
+      h("a", { href: "#", onclick: (ev) => { ev.preventDefault(); select(selected); } }, "Clear"),
+      " · ",
+      h("a", { href: "#", onclick: (ev) => { ev.preventDefault(); const p = selected; filterPerson(p); } }, "See them as cards"),
+    ] : ["Pick someone to light up every memory tied to them. Pick a memory to open it."]));
+  };
+  const personEls = new Map();
+  for (const p of people.values()) {
+    const right = Math.cos(p.a) >= 0;
+    const r = Math.min(18, 8 + p.mems.length * 2.5);
+    const g = svg("g", { class: "node person", tabindex: "0", role: "button",
+      transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`, "aria-label": p.name },
+      svg("circle", { r }),
+      svg("text", { x: right ? r + 6 : -(r + 6), y: 4, "text-anchor": right ? "start" : "end" }, p.name),
+      p.relation ? svg("text", { class: "rel", x: right ? r + 6 : -(r + 6), y: 18, "text-anchor": right ? "start" : "end" }, p.relation) : null);
+    g.addEventListener("click", () => select(p));
+    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter") select(p); });
+    nodes.append(g); personEls.set(p.id, g);
+  }
+  const kinds = [...new Set(mems.map((e) => e.kind))];
+  const legend = h("div", { class: "legend" }, h("span", { class: "legend-item" }, h("span", { class: "swatch person" }), "person"),
+    kinds.map((k) => h("span", { class: "legend-item" }, h("span", { class: "swatch kind-" + k }), k)));
+  const chart = svg("svg", { class: "graph", viewBox: `0 0 ${W} ${H}`, role: "img",
+    "aria-label": `${people.size} people connected to ${mems.length} memories` }, edges, nodes);
+  return [note, h("div", { class: "graph-wrap" }, chart), legend];
 }
 
 // Media helpers shared by cards, the detail view and answers.

@@ -44,7 +44,7 @@ def _structure(messages: list[dict]) -> str:
         full = f"{rel} {name}"
         if all(p["name"] != full for p in people):
             people.append({"name": full, "relation": RELATION.get(rel.lower(), "")})
-    years = re.findall(r"\b(1[89]\d\d|20[0-2]\d)\b", words)
+    years = re.findall(r"\b(1[89]\d\d|20[0-2]\d)(?:s|\b)", words)
     era = f"{years[0][:3]}0s" if years else ""
     counts: dict[str, int] = {}
     for w in re.findall(r"[a-z']{4,}", words.lower()):

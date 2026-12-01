@@ -78,6 +78,11 @@
         <input id="search" type="search" placeholder="Search everything: tamales, the farm, 1962, Uncle Joe…">
         <select id="kind-filter"><option value="">All kinds</option></select>
       </div>
+      <div class="view-switch" id="view-switch" role="group" aria-label="How to show the archive">
+        <button type="button" data-view="cards" class="active" aria-pressed="true">Cards</button>
+        <button type="button" data-view="timeline" aria-pressed="false">Timeline</button>
+        <button type="button" data-view="graph" aria-pressed="false">Connections</button>
+      </div>
       <div id="person-filter" class="dim"></div>
       <div id="entries" class="grid"></div>
     </section>

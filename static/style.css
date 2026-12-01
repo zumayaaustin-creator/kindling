@@ -236,3 +236,49 @@ dialog.campfire-mode { background: radial-gradient(ellipse at 50% 85%, rgba(194,
 .campfire-glow.done { width: 70px; height: 70px; margin: 0 auto; border-radius: 50%;
   background: radial-gradient(circle, var(--ember-hot), var(--coal) 70%, transparent 72%); animation: flicker 2s infinite; }
 @media (prefers-reduced-motion: reduce) { .ember-mic, .ember-mic.live, .campfire-glow.done, .play.playing .play-icon { animation: none; } }
+
+/* ---- archive views ---- */
+:root { --k-story: #ff8a3d; --k-recipe: #ffcf5c; --k-tradition: #ff6f91; --k-skill: #7bd389;
+  --k-history: #6fb6ff; --k-letter: #c9a0ff; --k-person: #e8d9cc; --k-other: #b3a497; }
+.kind-story { --k: var(--k-story); } .kind-recipe { --k: var(--k-recipe); } .kind-tradition { --k: var(--k-tradition); }
+.kind-skill { --k: var(--k-skill); } .kind-history { --k: var(--k-history); } .kind-letter { --k: var(--k-letter); }
+.kind-person { --k: var(--k-person); } .kind-other { --k: var(--k-other); }
+.view-switch { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; margin: .2rem 0 .8rem; }
+.view-switch button { border: 0; border-radius: 0; background: transparent; color: var(--dim); padding: .4rem .9rem; }
+.view-switch button + button { border-left: 1px solid var(--line); }
+.view-switch button.active { background: var(--surface-2); color: var(--ember-hot); }
+
+.timeline { position: relative; padding-left: 1.4rem; border-left: 2px solid var(--line); margin-left: .5rem; }
+.era-group { margin: 0 0 1.4rem; }
+.era-label { position: relative; font-family: Georgia, "Times New Roman", serif; font-size: 1.35rem; color: var(--ember-hot); margin: 0 0 .5rem; }
+.era-label::before { content: ""; position: absolute; left: calc(-1.4rem - 7px); top: .45em; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--ember); box-shadow: 0 0 10px var(--ember); }
+.era-items { display: flex; flex-direction: column; gap: .5rem; }
+.tl-item { display: flex; align-items: center; gap: .75rem; padding: .55rem .7rem; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
+.tl-item:hover, .tl-item:focus-visible { border-color: var(--ember); }
+.tl-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--k); flex: none; }
+.tl-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: var(--radius); filter: brightness(.85); flex: none; }
+.tl-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.tl-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-item .play { flex: none; }
+
+.graph-note { margin: 0 0 .5rem; min-height: 1.5em; }
+.graph-wrap { background: radial-gradient(circle at 50% 50%, rgba(194,65,12,.12), transparent 70%);
+  border: 1px solid var(--line); border-radius: var(--radius); }
+svg.graph { width: 100%; height: auto; display: block; max-height: 78vh; }
+svg.graph .edge { stroke: rgba(255,138,61,.28); stroke-width: 1; transition: opacity .2s, stroke .2s; }
+svg.graph .edge.lit { stroke: var(--ember-hot); stroke-width: 2; }
+svg.graph .dimmed { opacity: .15; }
+svg.graph .node { cursor: pointer; outline: none; transition: opacity .2s; }
+svg.graph .node.memory circle { fill: var(--k); stroke: var(--bg); stroke-width: 2; }
+svg.graph .node.memory.lit circle { stroke: #fff; stroke-width: 2.5; filter: drop-shadow(0 0 6px var(--k)); }
+svg.graph .node.person circle { fill: var(--surface-2); stroke: var(--ember); stroke-width: 2; }
+svg.graph .node.person.lit circle { fill: var(--ember); }
+svg.graph .node:focus-visible circle { stroke: #fff; stroke-width: 3; }
+svg.graph text { fill: var(--text); font: 13px var(--sans); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+svg.graph text.rel { fill: var(--dim); font-size: 11px; }
+.legend { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin-top: .6rem; font-size: .85rem; color: var(--dim); }
+.legend-item { display: inline-flex; align-items: center; gap: .35rem; }
+.swatch { width: 10px; height: 10px; border-radius: 50%; background: var(--k); }
+.swatch.person { background: var(--surface-2); border: 2px solid var(--ember); }

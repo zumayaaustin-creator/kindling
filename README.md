@@ -8,8 +8,11 @@ Kindling is a small web app where a family adds that knowledge in whatever form 
 
 - **Add a memory, however it exists.** Type a story, recipe, tradition, how-to or letter. Photograph the handwritten recipe card. **Record Grandpa telling the story** right in the browser. **Upload a video** of Mom folding tamales.
 - **Ember files it.** One Ember call reads the words, looks at the photos, listens to the recordings and watches the videos, then returns a structured record: title, kind, summary, era, people (with family relations), places, tags, a verbatim transcription of handwriting and speech, and **three follow-up questions to ask the storyteller next**, so the archive grows richer each visit. The original photos, recordings and videos stay attached.
+- **Continue the story.** Open a memory and press **Continue the story** for a campfire-style interview: one follow-up question at a time in large type, a glowing ember to tap and answer out loud (or type). Ember writes the answer down and adds it to the memory, with the recording kept beside it.
+- **See the archive three ways.** **Cards** show each memory's photo and a play button for its recording. **Timeline** lays memories out by decade. **Connections** draws the family as a graph: tap a person and every memory tied to them lights up.
+- **The originals stay in view.** A memory's detail page puts the original photo next to Ember's transcription (the Artifact Lens), so you can check the handwriting against the reading.
 - **Browse by person.** Everyone Ember finds named becomes a person page, linked to every memory that mentions them.
-- **Ask the family, out loud or typed.** "How did Grandma make her tamales?" Press Speak to ask by voice; Ember transcribes the question first. Ember runs as a small tool-calling agent over the archive (search, read an entry, list people), answers only from what the family recorded, and cites each fact back to its entry like `[#12]`. If the archive doesn't say, it says so and suggests who to ask.
+- **Ask the family, out loud or typed.** "How did Grandma make her tamales?" Press Speak to ask by voice; Ember transcribes the question first. Ember runs as a small tool-calling agent over the archive (search, read an entry, list people), answers only from what the family recorded, and cites each fact back to its entry like `[#12]`. Under the answer, each cited memory shows up as evidence with its photo or a playable clip. If the archive doesn't say, it says so and suggests who to ask.
 - **Token trace built in.** Every Ember call is logged with its prompt, reply, token counts and cost. A live meter shows what the app has spent, and you can set an optional spending cap.
 
 All AI in Kindling runs on **Muse Ember (`muse-ember-1.0`) through the Meta Model API**. No other model is used anywhere. The archive stays on your own computer (SQLite + local files).
@@ -145,7 +148,9 @@ Dry run lets you check that everything works before spending any credits. Kindli
    - **Playback:** the recording appears under the buttons with a player. Press play and listen.
    - **Photo upload:** press **Add photos, recordings or videos** and pick a photo. A thumbnail appears. Try a short video too.
    - **Saved and searchable:** type a few words with a name (for example, "Grandma Rosa made bread every Sunday"), press **Save to the archive**, then search for one of the words on the **Archive** tab. Open the memory: the photo, recording and video should all be there.
-   - **Output renders:** the saved memory shows a title, people, tags and three follow-up questions, all marked [Dry run]. On **Ask the family**, ask about it; the placeholder answer should link back to the memory.
+   - **Output renders:** the saved memory shows a title, people, tags and three follow-up questions, all marked [Dry run]. On **Ask the family**, ask about it; the placeholder answer should link back to the memory, with the memory's photo or clip under it.
+   - **Archive views:** on **Archive**, cards show the photo and a play button. Switch to **Timeline** and **Connections**; in Connections, pick a person and their memories light up.
+   - **Campfire:** open a memory, press **Continue the story**, tap the ember, say a sentence and tap it again. The placeholder answer is added to the memory and the next question appears.
    - **Spend:** the meter in the header still reads $0.0000.
 4. When it all works, remove the `KINDLING_DRY_RUN` line (or set it to `0`), restart, and Ember takes over.
 
@@ -185,16 +190,18 @@ Browser (static/)            Kindling server (kindling/)               Meta Mode
                                     1. FTS search runs first (free), top hits go in the prompt
                                     2. Ember may call tools: search_archive, read_entry, list_people
                                     3. up to 4 tool rounds, then a cited answer
+ Campfire answer ─POST /api/entries/<id>/answer─> agents.transcribe_answer (one minimal call)
+                                    archive.append_answer adds "Q: … A: …" to the memory
                                   every call → ember.chat → data/trace.jsonl (+ optional spending cap)
 ```
 
 | File | What it does |
 |---|---|
 | `kindling/ember.py` | The only place that talks to the model. Optional spending cap, cost math, trace logging (images stored as a hash, not bytes). |
-| `kindling/agents.py` | The Ember jobs: structuring an entry, transcribing a spoken question, and the cited question-answering agent with its tools. |
+| `kindling/agents.py` | The Ember jobs: structuring an entry, transcribing a spoken question or a campfire answer, and the cited question-answering agent with its tools. |
 | `kindling/archive.py` | SQLite schema, people linking, full-text search with BM25 ranking and snippets. |
 | `kindling/server.py` | Standard-library HTTP server and JSON API. |
-| `static/` | Single-page app, plain HTML/CSS/JS, no build step. Records from the microphone and converts audio to 16 kHz mono WAV in the browser. |
+| `static/` | Single-page app, plain HTML/CSS/JS, no build step. Records from the microphone and converts audio to 16 kHz mono WAV in the browser. The Timeline and Connections views are drawn in the browser from the archive (plain SVG), with no extra Ember calls. |
 | `scripts/export_trace.py` | Writes `TOKEN_TRACE.md` from the trace for the submission. |
 | `tests/` | End-to-end tests against a local mock of the Chat Completions API. |
 
@@ -229,7 +236,7 @@ This writes `TOKEN_TRACE.md`. The raw JSONL can also be downloaded from the Toke
 python3 -m unittest -v
 ```
 
-The tests start a mock of the Chat Completions API locally, so they spend nothing. They cover dry-run mode, adding text, photo, voice and video entries, spoken questions, structured output, people linking, search, the tool-calling ask loop and its citations, cost math (including Meta's over-200K-token tier), the optional spending cap, input validation and path safety.
+The tests start a mock of the Chat Completions API locally, so they spend nothing. They cover dry-run mode, adding text, photo, voice and video entries, campfire answers, spoken questions, structured output, people linking, search, the tool-calling ask loop and its citations, cost math (including Meta's over-200K-token tier), the optional spending cap, input validation and path safety.
 
 ## Notes and limits
 
