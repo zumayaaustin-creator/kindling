@@ -248,7 +248,9 @@ def main():
     print("")
     cap = f"spending cap: ${config.BUDGET_USD:.2f}" if config.BUDGET_USD else "no spending cap"
     print(f"Model: {config.MODEL}  ·  {cap}  ·  data: {config.DATA_DIR}")
-    if not config.API_KEY:
+    if config.DRY_RUN:
+        print("DRY RUN: no Ember calls will be made. AI replies are placeholders and cost $0.")
+    elif not config.API_KEY:
         print("Warning: MODEL_API_KEY is not set. Copy .env.example to .env and add your key.")
     print("Press Ctrl+C to stop.")
     try:

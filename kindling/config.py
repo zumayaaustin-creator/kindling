@@ -49,6 +49,9 @@ def _budget() -> float | None:
 
 
 BUDGET_USD = _budget()
+# Dry run: no calls to the Meta Model API. The app uses placeholder replies so
+# uploads, recordings, the database and the screens can be tested for $0.
+DRY_RUN = get("KINDLING_DRY_RUN").strip().lower() in ("1", "true", "yes", "on")
 TIMEOUT_S = float(get("EMBER_TIMEOUT_S", "120"))
 
 DATA_DIR = Path(get("KINDLING_DATA_DIR", str(ROOT / "data"))).resolve()

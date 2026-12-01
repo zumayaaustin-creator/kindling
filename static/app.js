@@ -61,7 +61,8 @@ async function refreshStatus() {
     $("#meter-bar").hidden = !cap;
     $("#meter-budget").textContent = cap ? "of $" + cap.toFixed(2) + " cap" : "";
     if (cap) $("#meter-fill").style.width = Math.min(100, (t.totals.cost_usd / cap) * 100) + "%";
-    if (!t.key_configured) banner("No Meta Model API key yet. Add MODEL_API_KEY to the .env file and restart (see README).", true);
+    $("#dryrun").hidden = !t.dry_run;
+    if (!t.key_configured && !t.dry_run) banner("No Meta Model API key yet. Add MODEL_API_KEY to the .env file and restart (see README).", true);
     const sel = $("#kind-filter");
     if (sel.options.length === 1) KINDS.forEach((k) => sel.append(h("option", { value: k }, cap(k))));
   } catch (e) { banner(e.message, true); }
@@ -451,6 +452,7 @@ async function loadTrace() {
   try {
     const { summary, calls } = await api("/api/trace");
     const t = summary.totals;
+    $("#trace-note").hidden = !summary.dry_run;
     $("#trace-summary").replaceChildren(
       stat(usd(t.cost_usd), "spent by the app"),
       summary.budget_usd && stat("$" + summary.remaining_usd.toFixed(2), "left under your cap"),

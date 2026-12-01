@@ -206,6 +206,40 @@ class AppTest(unittest.TestCase):
             config.PORT, config.PORT_SET = old
             blocker.close()
 
+    def test_09d_dry_run_costs_nothing(self):
+        old = config.DRY_RUN
+        config.DRY_RUN = True
+        try:
+            before_api, before_trace = len(mock_ember.REQUESTS), len(ember.read_trace())
+            status, s = self.call("GET", "/api/status")
+            self.assertTrue(s["trace"]["dry_run"])
+            status, e = self.call("POST", "/api/entries", {
+                "told_by": "Aunt Rosa", "audio": [WAV], "images": [PNG],
+                "text": "In 1971 Grandma Lupe taught Uncle Ray to make tortillas on the comal."})
+            self.assertEqual(status, 201, e)
+            self.assertTrue(e["title"].startswith("[Dry run]"))
+            self.assertEqual(e["era"], "1970s")
+            self.assertIn("Grandma Lupe", {p["name"] for p in e["people"]})
+            self.assertIn("Recording 1", e["transcription"])
+            self.assertEqual(len(e["follow_up_questions"]), 3)
+            for n in e["images"]:  # uploads are stored for real
+                self.assertTrue((Path(TMP) / "uploads" / n).exists())
+            _, hits = self.call("GET", "/api/entries?q=tortillas")  # and searchable
+            self.assertEqual([h["id"] for h in hits], [e["id"]])
+            status, r = self.call("POST", "/api/ask", {"question": "tortillas comal"})
+            self.assertEqual(status, 200, r)
+            self.assertIn(f"[#{e['id']}]", r["answer"])
+            self.assertEqual([x["id"] for x in r["sources"]], [e["id"]])
+            status, t = self.call("POST", "/api/transcribe", {"audio": WAV})
+            self.assertTrue(t["text"].startswith("[Dry run]"))
+            # Nothing reached the API and the submission trace is untouched.
+            self.assertEqual(len(mock_ember.REQUESTS), before_api)
+            self.assertEqual(len(ember.read_trace()), before_trace)
+            self.assertTrue(ember.dry_trace_path().exists())
+            self.call("DELETE", f"/api/entries/{e['id']}")
+        finally:
+            config.DRY_RUN = old
+
     def test_10_static_and_delete(self):
         with urllib.request.urlopen(self.base + "/") as r:
             self.assertIn(b"Kindling", r.read())

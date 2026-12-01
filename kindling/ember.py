@@ -31,6 +31,11 @@ class BudgetExceeded(EmberError):
     pass
 
 
+def dry_trace_path() -> Path:
+    """Dry-run calls are logged here, apart from the real trace."""
+    return config.DATA_DIR / "trace-dryrun.jsonl"
+
+
 def trace_path() -> Path:
     return config.DATA_DIR / "trace.jsonl"
 
@@ -87,6 +92,7 @@ def summary() -> dict:
         "totals": totals,
         "by_purpose": by_purpose,
         "key_configured": bool(config.API_KEY),
+        "dry_run": config.DRY_RUN,
     }
 
 
@@ -146,6 +152,19 @@ def chat(messages: list[dict], *, purpose: str, effort: str = "low",
          tools: list[dict] | None = None, response_format: dict | None = None,
          max_tokens: int | None = None) -> dict:
     """One Chat Completions call to Muse Ember. Returns the assistant message."""
+    if config.DRY_RUN:
+        from . import dryrun
+        message = dryrun.respond(messages, purpose, tools, response_format)
+        config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with _lock, dry_trace_path().open("a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "dry_run": True, "purpose": purpose, "messages": _redact_images(messages),
+                "tools": [t["function"]["name"] for t in (tools or [])],
+                "response": {"content": message.get("content"), "tool_calls": message.get("tool_calls")},
+                "usage": {}, "cost_usd": 0.0,
+            }, ensure_ascii=False) + "\n")
+        return message
     if not config.API_KEY:
         raise EmberError("MODEL_API_KEY is not set. Add it to .env (see README).")
     if config.BUDGET_USD and spent_usd() >= config.BUDGET_USD:

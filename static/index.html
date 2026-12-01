@@ -31,6 +31,10 @@
     <button role="tab" data-tab="trace">Token trace</button>
   </nav>
 
+  <div id="dryrun" class="dryrun" hidden>
+    <b>Dry run: no Ember calls.</b> Uploads, recordings, saving and search are real, but every AI reply is a
+    placeholder marked [Dry run] and costs $0. Remove KINDLING_DRY_RUN from .env to use Ember.
+  </div>
   <div id="banner" class="banner" hidden></div>
 
   <main>
@@ -101,6 +105,7 @@
     <section id="tab-trace" class="panel">
       <h2>Token trace</h2>
       <p class="lead">Every Muse Ember call this app makes: purpose, tokens, cost. This is the prompt and token trace for the hackathon submission.</p>
+      <p id="trace-note" class="note" hidden>Dry run is on. Dry-run calls are logged separately in data/trace-dryrun.jsonl and are not part of this trace.</p>
       <div class="row"><a class="ghost button" href="/api/trace.jsonl">Download trace (JSONL)</a></div>
       <div id="trace-summary" class="stats"></div>
       <table class="trace">

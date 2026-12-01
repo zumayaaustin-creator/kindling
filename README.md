@@ -129,7 +129,27 @@ Open the address it prints, normally **http://127.0.0.1:8765**, in your browser.
 
 Your archive is saved in the `data/` folder inside kindling. Back up that folder to keep your family's memories.
 
-Optional settings (spending cap, reasoning effort, port) are listed in `.env.example`.
+Optional settings (dry run, spending cap, reasoning effort, port) are listed in `.env.example`.
+
+## Test for free first
+
+Dry run lets you check that everything works before spending any credits. Kindling makes no calls to Ember; every AI reply is a placeholder marked **[Dry run]**, and the spend meter stays at $0. Everything else is real: the microphone, playback, uploads, saving and search. You don't even need an API key for this.
+
+1. Add this line to your `.env` file (see step 4 of Install), then start the app again:
+   ```
+   KINDLING_DRY_RUN=1
+   ```
+2. Check that a striped **Dry run: no Ember calls** banner shows at the top of the page.
+3. Work through this list:
+   - **Mic permission:** on **Add a memory**, press **Record a voice memory**. The browser should ask to use the microphone; allow it, talk for a few seconds, press **Stop recording**.
+   - **Playback:** the recording appears under the buttons with a player. Press play and listen.
+   - **Photo upload:** press **Add photos, recordings or videos** and pick a photo. A thumbnail appears. Try a short video too.
+   - **Saved and searchable:** type a few words with a name (for example, "Grandma Rosa made bread every Sunday"), press **Save to the archive**, then search for one of the words on the **Archive** tab. Open the memory: the photo, recording and video should all be there.
+   - **Output renders:** the saved memory shows a title, people, tags and three follow-up questions, all marked [Dry run]. On **Ask the family**, ask about it; the placeholder answer should link back to the memory.
+   - **Spend:** the meter in the header still reads $0.0000.
+4. When it all works, remove the `KINDLING_DRY_RUN` line (or set it to `0`), restart, and Ember takes over.
+
+Dry-run calls are logged in `data/trace-dryrun.jsonl`, separate from the real token trace, so they never end up in the submission.
 
 ## Troubleshooting
 
@@ -209,7 +229,7 @@ This writes `TOKEN_TRACE.md`. The raw JSONL can also be downloaded from the Toke
 python3 -m unittest -v
 ```
 
-The tests start a mock of the Chat Completions API locally, so they spend nothing. They cover adding text, photo, voice and video entries, spoken questions, structured output, people linking, search, the tool-calling ask loop and its citations, cost math (including Meta's over-200K-token tier), the optional spending cap, input validation and path safety.
+The tests start a mock of the Chat Completions API locally, so they spend nothing. They cover dry-run mode, adding text, photo, voice and video entries, spoken questions, structured output, people linking, search, the tool-calling ask loop and its citations, cost math (including Meta's over-200K-token tier), the optional spending cap, input validation and path safety.
 
 ## Notes and limits
 

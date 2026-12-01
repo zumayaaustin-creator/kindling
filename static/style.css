@@ -148,3 +148,7 @@ button.recording { border-color: var(--bad); color: var(--bad); }
 .note { color: var(--ember-hot); font-size: .9rem; }
 
 [hidden] { display: none !important; }
+
+.dryrun { max-width: 1040px; margin: 1rem auto 0; padding: .7rem 1rem; border: 1px solid var(--ember-hot);
+  background: repeating-linear-gradient(135deg, var(--surface), var(--surface) 12px, var(--surface-2) 12px, var(--surface-2) 24px); }
+.dryrun b { color: var(--ember-hot); }
