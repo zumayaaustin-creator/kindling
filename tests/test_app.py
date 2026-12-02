@@ -298,6 +298,45 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/entries/999999/voice", {"audio": WAV})[0], 404)
         self.call("DELETE", f"/api/entries/{e['id']}")
 
+    def test_09h_first_name_joins_full_name(self):
+        def add(*names):
+            return archive.add_entry(structured={"title": "t", "kind": "story",
+                                                 "people": [{"name": n, "relation": ""} for n in names]},
+                                     original_text="x", told_by="", images=[])
+
+        def named(word):
+            return sorted((p["name"], p["entries"]) for p in archive.list_people() if word in p["name"].lower())
+
+        # New memories: a first name alone joins the one full name it starts.
+        ids = [add("Austin Zumaya"), add("Austin")]
+        self.assertEqual(named("austin"), [("Austin Zumaya", 2)])
+        # First name saved first, full name later: the person takes the full name.
+        ids += [add("Mia"), add("Mia Torres")]
+        self.assertEqual(named("mia"), [("Mia Torres", 2)])
+        # Two different full names: a lone first name joins neither.
+        ids += [add("Austin Lee"), add("Austin")]
+        self.assertEqual(named("austin"), [("Austin", 1), ("Austin Lee", 1), ("Austin Zumaya", 2)])
+        for i in ids:
+            archive.delete_entry(i)
+        # Data saved before this fix is merged by the names-only run ($0).
+        con = archive.conn()
+        d = add("Austin Zumaya")
+        for n in ("Austin", "Nell", "Nell Garcia", "Nell Ortiz", "Nell"):
+            row = con.execute("SELECT id FROM people WHERE name_key = ?", (n.lower(),)).fetchone()
+            pid = row["id"] if row else con.execute("INSERT INTO people (name, name_key, relation) VALUES (?, ?, '')",
+                                                    (n, n.lower())).lastrowid
+            con.execute("INSERT OR IGNORE INTO entry_people (entry_id, person_id, role) VALUES (?, ?, 'mentioned')",
+                        (d, pid))
+        con.commit()
+        result = archive.merge_name_duplicates()
+        self.assertIn(("Austin", "Austin Zumaya"), result["merged"])
+        self.assertEqual(named("austin"), [("Austin Zumaya", 1)])
+        self.assertIn("Nell", result["skipped"])  # two Nells with surnames: left alone
+        self.assertEqual(len(named("nell")), 3)
+        self.assertIn("Austin Zumaya", [p["name"] for p in archive.get_entry(d)["people"]])
+        self.assertEqual(archive.search("Zumaya")[0]["id"], d)
+        archive.delete_entry(d)
+
     def test_09g_names_merge_and_refile_dry_runs(self):
         import subprocess
         # Same person with and without a title becomes one person when added...

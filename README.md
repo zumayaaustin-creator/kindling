@@ -177,7 +177,7 @@ Dry-run calls are logged in `data/trace-dryrun.jsonl`, separate from the real to
 | `HTTP 401` or `HTTP 403` when saving or asking | The key is wrong or has no credits. Copy it again from dev.meta.ai with no spaces, save `.env`, restart. |
 | `Spending cap ... reached` | You set `EMBER_BUDGET_USD` and the app has spent that much. Raise it or remove the line, then restart. See **Spending and the optional cap** below. |
 | The record or Speak button does nothing | The browser only allows the microphone on `http://127.0.0.1` or `http://localhost`. Use one of those addresses, and allow microphone access when the browser asks. |
-| The same person shows up twice, like "Aunt Ruby" and "Ruby" | New memories now match a name with or without a family title (Aunt, Uncle, Grandma, Grandfather and so on). To merge people already in your archive, stop Kindling and run `python scripts/reprocess_dry_runs.py --names`. It costs nothing. Two different titles, like "Aunt Ruby" and "Grandma Ruby", stay two people. |
+| The same person shows up twice, like "Aunt Ruby" and "Ruby", or "Austin" and "Austin Zumaya" | New memories now match a name with or without a family title (Aunt, Uncle, Grandma, Grandfather and so on), and a first name alone with the one full name that starts with it. To merge people already in your archive, stop Kindling and run `python scripts/reprocess_dry_runs.py --names`. It costs nothing. Two different titles, like "Aunt Ruby" and "Grandma Ruby", stay two people, and so does "Austin" when the archive has two full names starting with Austin. |
 | A video is replaced by still frames | Only MP4 files under 20 MB go to Ember whole. Others (like iPhone `.mov`) are sent as four frames plus their sound. This is expected. |
 
 ## Why Ember

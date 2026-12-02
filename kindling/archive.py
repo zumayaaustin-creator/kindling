@@ -117,14 +117,47 @@ def _same_person(a: str, b: str) -> bool:
     return not ta or not tb or ta == tb
 
 
+def _first_name(name: str) -> str:
+    """First word of a full name ('Austin Zumaya' -> 'austin'); '' for a one-word name."""
+    words = _bare_key(name).split()
+    return words[0] if len(words) > 1 else ""
+
+
+def _first_name_of(short: str, full: str) -> bool:
+    """'Austin' is the first name of 'Austin Zumaya' (titles must not clash)."""
+    if _first_name(short) or not _first_name(full) or _bare_key(short) != _first_name(full):
+        return False
+    ta, tb = _title_key(short), _title_key(full)
+    return not ta or not tb or ta == tb
+
+
+def _find_by_first_name(c: sqlite3.Connection, people, name: str):
+    """'Austin' and 'Austin Zumaya' are one person, but only when exactly one
+    full name has that first name, so two different Austins never merge."""
+    if not _first_name(name):  # a first name only: find the one full name it belongs to
+        fulls = [r for r in people if _first_name_of(name, r["name"])]
+        return fulls[0] if len(fulls) == 1 else None
+    if any(_first_name(r["name"]) == _first_name(name) for r in people):
+        return None  # another full name with this first name: a different person
+    shorts = [r for r in people if _first_name_of(r["name"], name)]
+    if len(shorts) != 1:
+        return None
+    row = shorts[0]
+    c.execute("UPDATE people SET name = ?, name_key = ? WHERE id = ?", (name.strip(), _key(name), row["id"]))
+    return row
+
+
 def _find_person(c: sqlite3.Connection, name: str):
     """The person this name refers to: an exact match, or the same name with or without a title."""
     row = c.execute("SELECT id, name, relation FROM people WHERE name_key = ?", (_key(name),)).fetchone()
     if row:
         return row
-    matches = [r for r in c.execute("SELECT id, name, relation FROM people") if _same_person(r["name"], name)]
-    if len(matches) != 1:
-        return None  # none, or ambiguous (e.g. "Ruby" with both "Aunt Ruby" and "Grandma Ruby")
+    people = c.execute("SELECT id, name, relation FROM people").fetchall()
+    matches = [r for r in people if _same_person(r["name"], name)]
+    if len(matches) > 1:
+        return None  # ambiguous (e.g. "Ruby" with both "Aunt Ruby" and "Grandma Ruby")
+    if not matches:
+        return _find_by_first_name(c, people, name)
     row = matches[0]
     # Keep the fuller name for display: "Aunt Ruby" rather than "Ruby".
     if _title_key(name) and not _title_key(row["name"]):
@@ -300,10 +333,23 @@ def update_ai_fields(entry_id: int, structured: dict) -> dict | None:
     return _entry_dict(c.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone())
 
 
+def _fold_person(c: sqlite3.Connection, r: dict, keep: dict, touched: set) -> None:
+    """Move every memory link from person r to person keep, then remove r."""
+    for e in c.execute("SELECT entry_id, role FROM entry_people WHERE person_id = ?", (r["id"],)).fetchall():
+        c.execute("INSERT OR IGNORE INTO entry_people (entry_id, person_id, role) VALUES (?,?,?)",
+                  (e["entry_id"], keep["id"], e["role"]))
+        touched.add(e["entry_id"])
+    if not keep["relation"] and r["relation"]:
+        keep["relation"] = r["relation"]
+        c.execute("UPDATE people SET relation = ? WHERE id = ?", (r["relation"], keep["id"]))
+    c.execute("DELETE FROM entry_people WHERE person_id = ?", (r["id"],))
+    c.execute("DELETE FROM people WHERE id = ?", (r["id"],))
+
+
 @_locked
 def merge_name_duplicates() -> dict:
-    """One-time clean-up: fold "Ruby" into "Aunt Ruby" (or "Arthur" into
-    "Grandfather Arthur") when they can only be the same person. Costs $0.
+    """One-time clean-up: fold "Ruby" into "Aunt Ruby", and "Austin" into
+    "Austin Zumaya", when they can only be the same person. Costs $0.
     Returns {"merged": [(from, into), ...], "skipped": [names left alone]}."""
     c = conn()
     groups: dict[str, list] = {}
@@ -319,22 +365,30 @@ def merge_name_duplicates() -> dict:
             continue
         keep = next((r for r in rows if _title_key(r["name"])), rows[0])
         for r in rows:
-            if r["id"] == keep["id"]:
-                continue
-            for e in c.execute("SELECT entry_id, role FROM entry_people WHERE person_id = ?", (r["id"],)).fetchall():
-                c.execute("INSERT OR IGNORE INTO entry_people (entry_id, person_id, role) VALUES (?,?,?)",
-                          (e["entry_id"], keep["id"], e["role"]))
-                touched.add(e["entry_id"])
-            if not keep["relation"] and r["relation"]:
-                keep["relation"] = r["relation"]
-                c.execute("UPDATE people SET relation = ? WHERE id = ?", (r["relation"], keep["id"]))
-            c.execute("DELETE FROM entry_people WHERE person_id = ?", (r["id"],))
-            c.execute("DELETE FROM people WHERE id = ?", (r["id"],))
-            merged.append((r["name"], keep["name"]))
+            if r["id"] != keep["id"]:
+                _fold_person(c, r, keep, touched)
+                merged.append((r["name"], keep["name"]))
+    # Second pass: "Austin" into "Austin Zumaya", only when exactly one full
+    # name has that first name and every first-name-only entry fits it.
+    by_first: dict[str, tuple[list, list]] = {}
+    for r in c.execute("SELECT id, name, relation FROM people ORDER BY id"):
+        r = dict(r)
+        first = _first_name(r["name"])
+        shorts, fulls = by_first.setdefault(first or _bare_key(r["name"]), ([], []))
+        (fulls if first else shorts).append(r)
+    for shorts, fulls in by_first.values():
+        if not shorts or not fulls:
+            continue
+        if len(fulls) > 1 or not all(_first_name_of(s["name"], fulls[0]["name"]) for s in shorts):
+            skipped += [r["name"] for r in shorts + fulls]  # e.g. Austin with Austin Zumaya and Austin Lee
+            continue
+        for s in shorts:
+            _fold_person(c, s, fulls[0], touched)
+            merged.append((s["name"], fulls[0]["name"]))
     for entry_id in touched:
         _fts_row(entry_id)
     c.commit()
-    return {"merged": merged, "skipped": skipped}
+    return {"merged": merged, "skipped": list(dict.fromkeys(skipped))}
 
 
 @_locked

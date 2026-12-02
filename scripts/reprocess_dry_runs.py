@@ -4,7 +4,8 @@ Dry-run memories keep the family's real words, photos and recordings, but their
 AI fields (title, summary, people, tags, transcription, follow-up questions)
 are placeholders marked [Dry run]. This sends each one through the normal Ember
 filing call and replaces only those fields. It also merges names that are the
-same person, like "Aunt Ruby" and "Ruby" ($0, no Ember call).
+same person, like "Aunt Ruby" and "Ruby" or "Austin" and "Austin Zumaya"
+($0, no Ember call).
 
 Stop Kindling first (Ctrl+C), turn dry run off in .env, then:
 
