@@ -155,6 +155,11 @@ Dry run lets you check that everything works before spending any credits. Kindli
    - **Campfire:** open a memory, press **Continue the story**, tap the ember, say a sentence and tap it again. The placeholder answer is added to the memory and the next question appears.
    - **Spend:** the meter in the header still reads $0.0000.
 4. When it all works, remove the `KINDLING_DRY_RUN` line (or set it to `0`), restart, and Ember takes over.
+5. Memories you saved during the dry run keep their real words, photos and recordings, but their titles, people, tags and transcriptions are placeholders. To have Ember file them properly, stop Kindling (Ctrl+C) and run:
+   ```
+   python scripts/reprocess_dry_runs.py
+   ```
+   It makes one Ember call per dry-run memory (fractions of a cent each) and replaces only those placeholder fields. Add `--list` to see which memories it would re-file without calling Ember.
 
 Dry-run calls are logged in `data/trace-dryrun.jsonl`, separate from the real token trace, so they never end up in the submission.
 
@@ -172,6 +177,7 @@ Dry-run calls are logged in `data/trace-dryrun.jsonl`, separate from the real to
 | `HTTP 401` or `HTTP 403` when saving or asking | The key is wrong or has no credits. Copy it again from dev.meta.ai with no spaces, save `.env`, restart. |
 | `Spending cap ... reached` | You set `EMBER_BUDGET_USD` and the app has spent that much. Raise it or remove the line, then restart. See **Spending and the optional cap** below. |
 | The record or Speak button does nothing | The browser only allows the microphone on `http://127.0.0.1` or `http://localhost`. Use one of those addresses, and allow microphone access when the browser asks. |
+| The same person shows up twice, like "Aunt Ruby" and "Ruby" | New memories now match a name with or without a family title (Aunt, Uncle, Grandma, Grandfather and so on). To merge people already in your archive, stop Kindling and run `python scripts/reprocess_dry_runs.py --names`. It costs nothing. Two different titles, like "Aunt Ruby" and "Grandma Ruby", stay two people. |
 | A video is replaced by still frames | Only MP4 files under 20 MB go to Ember whole. Others (like iPhone `.mov`) are sent as four frames plus their sound. This is expected. |
 
 ## Why Ember

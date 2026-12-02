@@ -298,6 +298,76 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/entries/999999/voice", {"audio": WAV})[0], 404)
         self.call("DELETE", f"/api/entries/{e['id']}")
 
+    def test_09g_names_merge_and_refile_dry_runs(self):
+        import subprocess
+        # Same person with and without a title becomes one person when added...
+        a = archive.add_entry(structured={"title": "Pie", "kind": "recipe", "people": [{"name": "Ruby", "relation": ""}]},
+                              original_text="x", told_by="", images=[])
+        b = archive.add_entry(structured={"title": "Pie 2", "kind": "recipe",
+                                          "people": [{"name": "Aunt Ruby", "relation": "aunt"}]},
+                              original_text="y", told_by="", images=[])
+        rubies = [p for p in archive.list_people() if "ruby" in p["name"].lower()]
+        self.assertEqual([(p["name"], p["entries"]) for p in rubies], [("Aunt Ruby", 2)])
+        # ...but two different titles stay two people.
+        c = archive.add_entry(structured={"title": "Pie 3", "kind": "recipe",
+                                          "people": [{"name": "Grandma Ruby", "relation": ""}]},
+                              original_text="z", told_by="", images=[])
+        self.assertEqual(len([p for p in archive.list_people() if "ruby" in p["name"].lower()]), 2)
+        for i in (a, b, c):
+            archive.delete_entry(i)
+        # Old data split before this fix is merged by the script ($0).
+        con = archive.conn()
+        d = archive.add_entry(structured={"title": "Barn", "kind": "story",
+                                          "people": [{"name": "Grandfather Arthur", "relation": "grandfather"}]},
+                              original_text="w", told_by="", images=[])
+        pid = con.execute("INSERT INTO people (name, name_key, relation) VALUES ('Arthur', 'arthur', '')").lastrowid
+        con.execute("INSERT INTO entry_people (entry_id, person_id, role) VALUES (?, ?, 'mentioned')", (d, pid))
+        con.commit()
+        # A memory filed in dry run, with a photo, a recording and a campfire answer.
+        old = config.DRY_RUN
+        config.DRY_RUN = True
+        try:
+            _, e = self.call("POST", "/api/entries", {"told_by": "Aunt Rosa", "images": [PNG], "audio": [WAV],
+                                                      "text": "Grandma Lupe made tamales every Christmas in 1962."})
+            self.call("POST", f"/api/entries/{e['id']}/answer", {"question": e["follow_up_questions"][0], "audio": WAV})
+        finally:
+            config.DRY_RUN = old
+        self.assertTrue(e["title"].startswith("[Dry run]"))
+        before_trace = len(ember.read_trace())
+        root = Path(__file__).resolve().parent.parent
+        env = dict(os.environ, KINDLING_DRY_RUN="0")
+        listed = subprocess.run([sys.executable, str(root / "scripts" / "reprocess_dry_runs.py"), "--list"],
+                                capture_output=True, text=True, env=env, cwd=root)
+        self.assertIn(f"#{e['id']}", listed.stdout)
+        self.assertEqual(len(ember.read_trace()), before_trace)  # listing is free
+        run = subprocess.run([sys.executable, str(root / "scripts" / "reprocess_dry_runs.py")],
+                             capture_output=True, text=True, env=env, cwd=root)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn('Merged "Arthur" into "Grandfather Arthur"', run.stdout)
+        self.assertIn("Re-filed 1 of 1", run.stdout)
+        f = archive.get_entry(e["id"])
+        self.assertEqual(f["title"], "Tamales at Christmas")          # Ember's fields replaced
+        self.assertIn("Recording 1", f["transcription"])
+        self.assertNotIn("[Dry run]", f["original_text"])            # placeholder answer swapped out
+        self.assertIn("Grandma Lupe made tamales", f["original_text"])  # family's words kept
+        self.assertEqual(f["images"], e["images"] + [f["images"][-1]])  # photo + both recordings kept
+        self.assertIn("Aunt Rosa", [p["name"] for p in f["people"]])  # told-by kept
+        self.assertIn("Grandma Lupe", [p["name"] for p in f["people"]])
+        self.assertEqual(len(ember.read_trace()), before_trace + 1)  # one Ember call
+        self.assertEqual(archive.dry_run_entry_ids(), [])
+        arthurs = [p for p in archive.list_people() if "arthur" in p["name"].lower()]
+        self.assertEqual([p["name"] for p in arthurs], ["Grandfather Arthur"])
+        # Refuses to run while dry run is still on.
+        env["KINDLING_DRY_RUN"] = "1"
+        con.execute("UPDATE entries SET title = '[Dry run] x' WHERE id = ?", (d,))
+        con.commit()
+        blocked = subprocess.run([sys.executable, str(root / "scripts" / "reprocess_dry_runs.py")],
+                                 capture_output=True, text=True, env=env, cwd=root)
+        self.assertEqual(blocked.returncode, 1)
+        self.assertIn("Dry run is still on", blocked.stdout)
+        for i in (d, e["id"]):
+            self.call("DELETE", f"/api/entries/{i}")
+
     def test_10_static_and_delete(self):
         with urllib.request.urlopen(self.base + "/") as r:
             self.assertIn(b"Kindling", r.read())

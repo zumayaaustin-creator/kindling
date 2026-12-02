@@ -92,6 +92,63 @@ def _key(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
 
 
+# Family titles that come before a name. "Aunt Ruby" and "Ruby" are the same
+# person; "Aunt Ruby" and "Grandma Ruby" are not, so a title only ever merges
+# with the bare name, never with a different title.
+HONORIFIC = re.compile(
+    r"^(?:great[- ]+)*(?:aunt|auntie|aunty|tia|t\u00eda|uncle|tio|t\u00edo|cousin|grandma|grandpa|grandmother|"
+    r"grandfather|granny|gramma|grampa|nana|abuela|abuelo|abuelita|abuelito|lola|lolo)\.?\s+", re.I)
+
+
+def _bare_key(name: str) -> str:
+    """Matching key without a leading family title: 'Aunt Ruby' -> 'ruby'."""
+    return _key(HONORIFIC.sub("", name.strip())) or _key(name)
+
+
+def _title_key(name: str) -> str:
+    m = HONORIFIC.match(name.strip())
+    return _key(m.group(0)) if m else ""
+
+
+def _same_person(a: str, b: str) -> bool:
+    if _bare_key(a) != _bare_key(b):
+        return False
+    ta, tb = _title_key(a), _title_key(b)
+    return not ta or not tb or ta == tb
+
+
+def _find_person(c: sqlite3.Connection, name: str):
+    """The person this name refers to: an exact match, or the same name with or without a title."""
+    row = c.execute("SELECT id, name, relation FROM people WHERE name_key = ?", (_key(name),)).fetchone()
+    if row:
+        return row
+    matches = [r for r in c.execute("SELECT id, name, relation FROM people") if _same_person(r["name"], name)]
+    if len(matches) != 1:
+        return None  # none, or ambiguous (e.g. "Ruby" with both "Aunt Ruby" and "Grandma Ruby")
+    row = matches[0]
+    # Keep the fuller name for display: "Aunt Ruby" rather than "Ruby".
+    if _title_key(name) and not _title_key(row["name"]):
+        c.execute("UPDATE people SET name = ?, name_key = ? WHERE id = ?", (name.strip(), _key(name), row["id"]))
+    return row
+
+
+def _link_people(c: sqlite3.Connection, entry_id: int, people: list[dict]) -> None:
+    for p in people:
+        name = (p.get("name") or "").strip()
+        if not name or not _key(name):
+            continue
+        row = _find_person(c, name)
+        if row:
+            pid = row["id"]
+            if not row["relation"] and p.get("relation"):
+                c.execute("UPDATE people SET relation = ? WHERE id = ?", (p["relation"], pid))
+        else:
+            pid = c.execute("INSERT INTO people (name, name_key, relation) VALUES (?,?,?)",
+                            (name, _key(name), p.get("relation") or "")).lastrowid
+        c.execute("INSERT OR IGNORE INTO entry_people (entry_id, person_id, role) VALUES (?,?,?)",
+                  (entry_id, pid, p.get("role") or "mentioned"))
+
+
 def _fts_row(entry_id: int) -> None:
     c = conn()
     e = c.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
@@ -133,21 +190,7 @@ def add_entry(*, structured: dict, original_text: str, told_by: str, images: lis
     people = list(structured.get("people") or [])
     if told_by.strip():
         people.append({"name": told_by.strip(), "relation": "", "role": "told by"})
-    for p in people:
-        name = (p.get("name") or "").strip()
-        if not name or not _key(name):
-            continue
-        k = _key(name)
-        row = c.execute("SELECT id, relation FROM people WHERE name_key = ?", (k,)).fetchone()
-        if row:
-            pid = row["id"]
-            if not row["relation"] and p.get("relation"):
-                c.execute("UPDATE people SET relation = ? WHERE id = ?", (p["relation"], pid))
-        else:
-            pid = c.execute("INSERT INTO people (name, name_key, relation) VALUES (?,?,?)",
-                            (name, k, p.get("relation") or "")).lastrowid
-        c.execute("INSERT OR IGNORE INTO entry_people (entry_id, person_id, role) VALUES (?,?,?)",
-                  (entry_id, pid, p.get("role") or "mentioned"))
+    _link_people(c, entry_id, people)
     _fts_row(entry_id)
     c.commit()
     return entry_id
@@ -209,6 +252,89 @@ def attach_voice(entry_id: int, media: str, read_by: str = "") -> dict | None:
     _fts_row(entry_id)
     c.commit()
     return _entry_dict(c.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone())
+
+
+DRY_RUN_ANSWER = "[Dry run] Your recorded answer would be written down here."
+
+
+def clean_dry_run_text(text: str) -> str:
+    """Remove dry-run placeholders from the family's words: the placeholder
+    campfire answer (the recording itself is kept) and the [Dry run] tag on
+    the placeholder questions that were answered."""
+    text = text.replace(DRY_RUN_ANSWER, "(answered in a recording; see the transcription)")
+    return re.sub(r"^Q: \[Dry run\] ", "Q: ", text, flags=re.M)
+
+
+@_locked
+def dry_run_entry_ids() -> list[int]:
+    """Memories filed while dry run was on: their AI fields are placeholders."""
+    return [r[0] for r in conn().execute(
+        "SELECT id FROM entries WHERE title LIKE '[Dry run]%' ORDER BY id")]
+
+
+@_locked
+def update_ai_fields(entry_id: int, structured: dict) -> dict | None:
+    """Replace what Ember wrote for a memory (title, kind, summary, era, people,
+    places, tags, transcription, follow-up questions). The family's own words,
+    photos and recordings are kept; only a dry-run placeholder answer is
+    swapped for a note, since the recording itself is now transcribed."""
+    c = conn()
+    row = c.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
+    if not row:
+        return None
+    kind = structured.get("kind") if structured.get("kind") in KINDS else "other"
+    text = clean_dry_run_text(row["original_text"])
+    c.execute(
+        """UPDATE entries SET title = ?, kind = ?, summary = ?, era = ?, transcription = ?, places = ?,
+           tags = ?, follow_up = ?, original_text = ? WHERE id = ?""",
+        ((structured.get("title") or "Untitled memory")[:200], kind, structured.get("summary") or "",
+         structured.get("era") or "", structured.get("transcription") or "",
+         json.dumps(structured.get("places") or []),
+         json.dumps([t.lower() for t in (structured.get("tags") or [])][:12]),
+         json.dumps(structured.get("follow_up_questions") or []), text, entry_id))
+    c.execute("DELETE FROM entry_people WHERE entry_id = ? AND role != 'told by'", (entry_id,))
+    _link_people(c, entry_id, list(structured.get("people") or []))
+    c.execute("DELETE FROM people WHERE id NOT IN (SELECT person_id FROM entry_people)")
+    _fts_row(entry_id)
+    c.commit()
+    return _entry_dict(c.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone())
+
+
+@_locked
+def merge_name_duplicates() -> dict:
+    """One-time clean-up: fold "Ruby" into "Aunt Ruby" (or "Arthur" into
+    "Grandfather Arthur") when they can only be the same person. Costs $0.
+    Returns {"merged": [(from, into), ...], "skipped": [names left alone]}."""
+    c = conn()
+    groups: dict[str, list] = {}
+    for r in c.execute("SELECT id, name, relation FROM people ORDER BY id"):
+        groups.setdefault(_bare_key(r["name"]), []).append(dict(r))
+    merged, skipped, touched = [], [], set()
+    for rows in groups.values():
+        if len(rows) < 2:
+            continue
+        titles = {_title_key(r["name"]) for r in rows if _title_key(r["name"])}
+        if len(titles) > 1:
+            skipped += [r["name"] for r in rows]  # e.g. Aunt Ruby and Grandma Ruby: two people
+            continue
+        keep = next((r for r in rows if _title_key(r["name"])), rows[0])
+        for r in rows:
+            if r["id"] == keep["id"]:
+                continue
+            for e in c.execute("SELECT entry_id, role FROM entry_people WHERE person_id = ?", (r["id"],)).fetchall():
+                c.execute("INSERT OR IGNORE INTO entry_people (entry_id, person_id, role) VALUES (?,?,?)",
+                          (e["entry_id"], keep["id"], e["role"]))
+                touched.add(e["entry_id"])
+            if not keep["relation"] and r["relation"]:
+                keep["relation"] = r["relation"]
+                c.execute("UPDATE people SET relation = ? WHERE id = ?", (r["relation"], keep["id"]))
+            c.execute("DELETE FROM entry_people WHERE person_id = ?", (r["id"],))
+            c.execute("DELETE FROM people WHERE id = ?", (r["id"],))
+            merged.append((r["name"], keep["name"]))
+    for entry_id in touched:
+        _fts_row(entry_id)
+    c.commit()
+    return {"merged": merged, "skipped": skipped}
 
 
 @_locked
