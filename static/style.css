@@ -140,6 +140,7 @@ table.trace tr.err td { color: var(--bad); }
 .media-item { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--radius); padding: .4rem .6rem; }
 .media-item audio { height: 34px; }
+.media-item .remove-recording { font-size: .8rem; padding: .25rem .6rem; }
 .media-item video { max-width: 220px; max-height: 140px; }
 .media-item .label { font-size: .85rem; color: var(--dim); flex: 1; min-width: 120px; }
 button.recording { border-color: var(--bad); color: var(--bad); }

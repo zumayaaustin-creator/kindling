@@ -559,12 +559,15 @@ function entryDetail(e, inDialog = false) {
       e.places.length > 0 && h("span", {}, "Places: " + e.places.join(", ")),
       h("span", { class: "mono" }, "#" + e.id)),
     h("p", {}, e.summary),
-    h("button", { type: "button", class: "primary play-memory", onclick: () => openPlayer(e.id) },
-      h("span", { class: "play-icon", "aria-hidden": "true" }), "Play this memory"),
+    h("div", { class: "row" },
+      h("button", { type: "button", class: "primary play-memory", onclick: () => openPlayer(e.id) },
+        h("span", { class: "play-icon", "aria-hidden": "true" }), "Play this memory"),
+      inDialog && h("button", { type: "button", class: "ghost record-reading", onclick: () => openPlayer(e.id, true) },
+        "Record a reading")),
     e.people.length > 0 && h("div", { class: "chips" }, e.people.map((p) =>
       h("span", { class: "chip person", title: p.role, onclick: () => { $("#entry-dialog").close(); filterPerson(p); } },
         p.name + (p.relation ? " · " + p.relation : "")))),
-    artifactLens(e),
+    artifactLens(e, inDialog),
     e.original_text && h("div", {}, h("h4", {}, "In their words"), h("div", { class: "body" }, e.original_text)),
     e.follow_up_questions && e.follow_up_questions.length > 0 && h("div", { class: "followups" },
       h("b", {}, "Ask " + (e.told_by || "them") + " next"),
@@ -574,9 +577,21 @@ function entryDetail(e, inDialog = false) {
     e.tags.length > 0 && h("div", { class: "chips" }, e.tags.map((t) => h("span", { class: "chip" }, "#" + t))));
 }
 
+// Take one recording off a memory (for example to record it again with
+// "Lend your voice"). The memory's words stay. Costs nothing.
+async function removeRecording(id, name, n) {
+  if (!confirm(`Remove recording ${n} from this memory? The recording is deleted; the memory's words stay.`)) return;
+  try {
+    await api(`/api/entries/${id}/media/${name}`, { method: "DELETE" });
+    banner(`Recording ${n} removed. Press "Record a reading" to record a new one.`);
+    await openEntry(id);
+    loadEntries();
+  } catch (err) { banner(err.message, true); }
+}
+
 // Artifact Lens: the original photos beside what Ember read from them, so the
 // handwriting and the transcription can be compared at a glance.
-function artifactLens(e) {
+function artifactLens(e, removable = false) {
   const photos = e.images.filter(isPhoto);
   const voices = e.images.filter(isAudio);
   const videos = e.images.filter(isVideo);
@@ -584,7 +599,9 @@ function artifactLens(e) {
     h("h4", {}, "Transcribed by Ember"), h("div", { class: "body" }, e.transcription));
   const recordings = (voices.length || videos.length) && h("div", { class: "lens-recordings" },
     voices.map((n, i) => h("div", { class: "media-item" }, playButton(n, "Recording " + (i + 1)),
-      h("audio", { controls: true, src: "/uploads/" + n, preload: "none" }))),
+      h("audio", { controls: true, src: "/uploads/" + n, preload: "none" }),
+      removable && h("button", { type: "button", class: "danger remove-recording",
+        onclick: () => removeRecording(e.id, n, i + 1) }, "Remove recording"))),
     videos.map((n) => h("video", { controls: true, src: "/uploads/" + n, preload: "metadata" })));
   if (!photos.length) return h("div", {}, recordings, text);
   return h("div", { class: "lens" + (text ? "" : " lens-solo") },
@@ -662,7 +679,7 @@ function makeCrackle() {
   return { stop() { try { src.stop(); } catch (_) {} ctx.close(); } };
 }
 
-async function openPlayer(id) {
+async function openPlayer(id, lendNow = false) {
   let e;
   try { e = await api("/api/entries/" + id); } catch (err) { banner(err.message, true); return; }
   stopPlayer();
@@ -671,10 +688,15 @@ async function openPlayer(id) {
   const videos = e.images.filter(isVideo);
   reel = { entry: e, captions: reelCaptions(e), photos: e.images.filter(isPhoto),
     voice: voices[0] || null, video: videos[0] || null, step: 0, playing: false,
-    crackleOn: false, narrateOn: false, crackle: null, timer: null, media: null, recorder: null, cancelled: false };
+    crackleOn: false, narrateOn: false, crackle: null, timer: null, media: null, recorder: null, cancelled: false, lendNow };
   const dlg = $("#entry-dialog");
   dlg.classList.add("player-mode");
   if (!dlg.open) dlg.showModal();
+  if (lendNow) {  // straight to "Lend your voice", e.g. after removing a recording
+    reel.step = reel.captions.length;
+    renderPlayer();
+    return;
+  }
   renderPlayer();
   playReel();
 }
@@ -739,7 +761,7 @@ function renderPlayer() {
       !hasVoice && toggle("Archivist reads", "narrateOn", "Your browser's computer voice reads the words. It is not a family member's voice."),
       h("button", { type: "button", class: "ghost", onclick: leavePlayer }, "Back to the memory")),
     r.narrateOn && h("p", { class: "dim reel-note" }, "The archivist is your browser's computer voice reading the archive, not a family member."),
-    r.step >= r.captions.length && !hasVoice && lendVoicePanel()));
+    r.step >= r.captions.length && (!hasVoice || r.lendNow) && lendVoicePanel(hasVoice)));
   r.captionEl = caption;
   r.dotsEl = dots;
   showCaption(false);
@@ -847,7 +869,7 @@ function advance(first = false) {
 }
 
 // "Lend your voice": read the memory aloud and keep the recording with it.
-function lendVoicePanel() {
+function lendVoicePanel(hasVoice = false) {
   const r = reel;
   const who = h("input", { maxlength: 120, placeholder: "Your name (optional)" });
   const status = h("p", { class: "campfire-note" });
@@ -880,7 +902,8 @@ function lendVoicePanel() {
     } catch (err) { status.textContent = err.message || "Microphone not available."; }
   });
   const panel = h("div", { class: "lend-voice" },
-    h("p", { class: "lend-title" }, "No voice recorded for this memory yet. Read it aloud to add your voice to the archive."),
+    h("p", { class: "lend-title" }, hasVoice ? "Read this memory aloud to add a new recording to the archive."
+      : "No voice recorded for this memory yet. Read it aloud to add your voice to the archive."),
     h("div", { class: "campfire-mic" }, mic, h("span", { class: "campfire-hint" }, "Tap the ember to lend your voice"), timer),
     who, status);
   return panel;

@@ -298,6 +298,32 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/entries/999999/voice", {"audio": WAV})[0], 404)
         self.call("DELETE", f"/api/entries/{e['id']}")
 
+    def test_09i_remove_a_recording_costs_nothing(self):
+        before_api = len(mock_ember.REQUESTS)
+        e = archive.get_entry(archive.add_entry(
+            structured={"title": "Cast-iron skillet", "kind": "skill", "summary": "Seasoning the skillet."},
+            original_text="Oil it thin and bake it.", told_by="", images=[]))
+        _, v = self.call("POST", f"/api/entries/{e['id']}/voice", {"audio": WAV, "read_by": "Austin"})
+        clip = v["images"][-1]
+        status, after = self.call("DELETE", f"/api/entries/{e['id']}/media/{clip}")
+        self.assertEqual(status, 200, after)
+        self.assertNotIn(clip, after["images"])
+        self.assertEqual(after["original_text"], v["original_text"])  # the words stay
+        self.assertFalse((Path(TMP) / "uploads" / clip).exists())    # file gone when nothing else uses it
+        self.assertEqual(self.call("DELETE", f"/api/entries/{e['id']}/media/{clip}")[0], 404)
+        self.assertEqual(self.call("DELETE", f"/api/entries/{e['id']}/media/..%2Fkindling.db")[0], 404)
+        # A recording shared by two memories keeps its file until the last one lets go.
+        f = archive.get_entry(archive.add_entry(structured={"title": "Skillet 2", "kind": "skill"},
+                                                original_text="x", told_by="", images=[]))
+        _, v1 = self.call("POST", f"/api/entries/{e['id']}/voice", {"audio": WAV})
+        _, v2 = self.call("POST", f"/api/entries/{f['id']}/voice", {"audio": WAV})
+        self.assertEqual(v1["images"][-1], v2["images"][-1])
+        self.call("DELETE", f"/api/entries/{e['id']}/media/{clip}")
+        self.assertTrue((Path(TMP) / "uploads" / clip).exists())
+        self.assertEqual(len(mock_ember.REQUESTS), before_api)  # no Ember call
+        self.call("DELETE", f"/api/entries/{e['id']}")
+        self.call("DELETE", f"/api/entries/{f['id']}")
+
     def test_09h_first_name_joins_full_name(self):
         def add(*names):
             return archive.add_entry(structured={"title": "t", "kind": "story",

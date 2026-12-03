@@ -287,6 +287,28 @@ def attach_voice(entry_id: int, media: str, read_by: str = "") -> dict | None:
     return _entry_dict(c.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone())
 
 
+@_locked
+def remove_media(entry_id: int, media: str) -> dict | None:
+    """Take one recording (or other file) off a memory. Its words stay. No AI call."""
+    c = conn()
+    row = c.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
+    if not row:
+        return None
+    files = json.loads(row["images"])
+    if media not in files:
+        return None
+    files.remove(media)
+    c.execute("UPDATE entries SET images = ? WHERE id = ?", (json.dumps(files), entry_id))
+    c.commit()
+    return _entry_dict(c.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone())
+
+
+@_locked
+def media_in_use(media: str) -> bool:
+    """True if any memory still lists this file (identical uploads share one file)."""
+    return any(media in json.loads(r["images"]) for r in conn().execute("SELECT images FROM entries"))
+
+
 DRY_RUN_ANSWER = "[Dry run] Your recorded answer would be written down here."
 
 

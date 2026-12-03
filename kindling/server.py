@@ -212,7 +212,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(500, str(e))
 
     def do_DELETE(self):
-        m = re.fullmatch(r"/api/entries/(\d+)", urlparse(self.path).path)
+        path = urlparse(self.path).path
+        m = re.fullmatch(r"/api/entries/(\d+)/media/([0-9a-f]{24}\.(?:wav|mp3))", path)
+        if m:
+            # Remove one recording from a memory, e.g. to record it again. No Ember call.
+            entry_id, name = int(m.group(1)), m.group(2)
+            updated = archive.remove_media(entry_id, name)
+            if not updated:
+                return self._error(404, "That recording isn't on this memory.")
+            if not archive.media_in_use(name):
+                (uploads_dir() / name).unlink(missing_ok=True)
+            return self._json(updated)
+        m = re.fullmatch(r"/api/entries/(\d+)", path)
         if not m:
             return self._error(404, "Not found")
         ok = archive.delete_entry(int(m.group(1)))
